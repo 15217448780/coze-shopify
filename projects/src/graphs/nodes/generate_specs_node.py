@@ -202,7 +202,12 @@ def generate_specs_node(
         banner_src_desc = "无可用候选"
         gen_methods.append("首页图: 跳过(无可用候选)")
     if home_ok:
-        specs.append({"spec": "home", "name": home_name, "path": home_path, "source": "crop_resize" if (banner_cands or scene_cands) else "pad_whitespace"})
+        specs.append({
+            "spec": "home",
+            "name": home_name,
+            "path": home_path,
+            "source": "crop_resize" if (banner_cands or lifestyle_cands) else "pad_whitespace",
+        })
 
     # ---- E. 移动端展示图：4:5 1080x1350 ----
     if main_ok:
