@@ -107,8 +107,13 @@ def _classify(item: Dict[str, Any]) -> Dict[str, Any]:
     is_pet_usage = item["has_pet"] and item["pet_product_relationship"] not in {"none", "unclear"}
     is_scene = item["angle_tag"] in {"scene", "flat_lay", "fit_on_pet", "inside_carrier"} or bool(usages & {"scene", "banner"})
     is_detail = item["angle_tag"] == "detail_closeup" or bool(usages & {"detail", "selling_point"})
+    is_size_chart = item["angle_tag"] == "size_chart" or item["image_kind"] == "text_heavy"
     has_cleanup = item["has_watermark"] or item["text_ratio"] in {"low", "medium", "high"}
     has_text_localization = item["needs_chinese_to_english"]
+
+    # 尺码表 / 结构化文字图：标记走 PIL 程序化渲染
+    if is_size_chart and item["text_ratio"] in {"medium", "high"}:
+        item["edit_mode"] = "size_chart"
 
     repairability = score
     if item["is_product_image"]:
@@ -175,6 +180,13 @@ def _classify(item: Dict[str, Any]) -> Dict[str, Any]:
         roles.append("selling_point")
     if is_pet_usage and repair_level not in {"discard", "reference_only"}:
         roles.insert(0, "scene")
+
+    # 尺码表强制归入 detail 用途 + 标记 edit_mode
+    if is_size_chart and repair_level not in {"discard", "reference_only"}:
+        if "detail" not in roles:
+            roles.append("detail")
+        if "edit_mode" not in item:
+            item["edit_mode"] = "size_chart"
 
     item["repairability_score"] = round(repairability_score, 1)
     item["style_potential_score"] = round(style_potential_score, 1)

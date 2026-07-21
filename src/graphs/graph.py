@@ -53,9 +53,9 @@ def has_kept_images(state: KeptCheckInput) -> str:
 def fidelity_check(state: FidelityCheckInput) -> str:
     """
     title: 主体保真质检结果判断
-    desc: 修图后保真评分≥80继续生成规格图；评分<80则跳过规格生成直接进入上传并标记人工复审（返工已在质检节点内部完成）。
+    desc: 渐进式判断——≥65 放行（含降级标记），<65 才阻断。降级图片在后续 quality_review 终审中标记人工复审。
     """
-    if state.fidelity_score >= 80:
+    if state.fidelity_score >= 65:
         return "保真通过"
     return "保真失败"
 

@@ -12,6 +12,7 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from langgraph.runtime import Runtime
 from coze_coding_utils.runtime_ctx.context import Context
 from coze_coding_dev_sdk import LLMClient, ImageGenerationClient
+from coze_coding_dev_sdk.s3 import S3SyncStorage
 from graphs.state import (
     AnalysisLoopState,
     AnalyzeOneInput,
@@ -24,6 +25,7 @@ from graphs.state import (
 )
 from tools.retry_utils import call_with_retry
 from tools.llm_utils import get_text_content, extract_json_dict
+from tools.image_ops import render_size_chart_image
 
 logger = logging.getLogger(__name__)
 
@@ -344,6 +346,96 @@ _analysis_builder.add_conditional_edges(
 analysis_loop_graph = _analysis_builder.compile()
 
 
+# ============================================================
+# 尺码表数据提取 Prompt（LLM 从原图提取结构化表格 → JSON）
+# ============================================================
+
+SIZE_CHART_EXTRACT_PROMPT = (
+    "You are a data extraction specialist. Analyze this size chart / measurement table image "
+    "and extract ALL structured data as JSON.\n\n"
+    "RULES:\n"
+    "- Translate ALL Chinese text to accurate English\n"
+    "- Preserve exact numeric values; convert units only when clearly needed:\n"
+    "  - Weight in 斤 (jin) → kg: kg = jin × 0.5\n"
+    "  - Weight in 斤 → lbs: lbs = jin × 1.1023\n"
+    "  - Length in cm stays cm\n"
+    "- Fix any obvious OCR-like artifacts\n"
+    "- Ensure column headers are correctly spelled English\n"
+    "- Output ONLY valid JSON, no markdown, no explanation\n\n"
+    "OUTPUT FORMAT:\n"
+    "{\n"
+    '  "title": "SIZE CHART",\n'
+    '  "subtitle": "product type sizing guide",\n'
+    '  "columns": ["Size", "Neck (cm)", "Chest (cm)", "Weight (kg)"],\n'
+    '  "rows": [["S", "28-33", "36-46", "2-5"], ["M", "33-40", "46-56", "5-10"]],\n'
+    '  "notes": ["* Measure with a soft tape, reserve 2-3 cm for comfort.", "* Manual measurement may have 1-2 cm error."],\n'
+    '  "measurement_diagram_labels": ["Neck", "Chest"]\n'
+    "}\n"
+)
+
+
+def _extract_size_chart_data(ctx, source_url: str) -> dict:
+    """调用多模态 LLM 从尺码表原图提取结构化表格数据"""
+    client = LLMClient(ctx=ctx)
+    messages = [
+        SystemMessage(content=SIZE_CHART_EXTRACT_PROMPT),
+        HumanMessage(content=[
+            {"type": "text", "text": "Extract all table data from this size chart image into JSON."},
+            {"type": "image_url", "image_url": {"url": source_url}},
+        ]),
+    ]
+    resp = call_with_retry(
+        lambda: client.invoke(
+            messages=messages,
+            model="doubao-seed-2.0-pro",
+            temperature=0.1,
+            top_p=0.7,
+            max_completion_tokens=2000,
+            thinking="disabled",
+        ),
+        retries=1,
+        delay=2.0,
+    )
+    text = get_text_content(resp.content)
+    data = extract_json_dict(text)
+    if not data or not data.get("columns") or not data.get("rows"):
+        raise Exception(f"尺码表数据提取失败: {text[:200]}")
+    return data
+
+
+def _upload_pil_chart(ctx, local_path: str, file_name: str) -> str:
+    """将 PIL 渲染的本地图片上传到 S3 并返回签名 URL"""
+    storage = S3SyncStorage(
+        endpoint_url=os.getenv("COZE_BUCKET_ENDPOINT_URL"),
+        access_key="",
+        secret_key="",
+        bucket_name=os.getenv("COZE_BUCKET_NAME"),
+        region="cn-beijing",
+    )
+    with open(local_path, "rb") as fd:
+        data: bytes = fd.read()
+    key = storage.upload_file(file_content=data, file_name=file_name, content_type="image/jpeg")
+    url = storage.generate_presigned_url(key=key, expire_time=30 * 24 * 3600)
+    return url
+
+
+def _edit_size_chart_pil(ctx, item: Dict[str, Any], source_url: str, product_name: str) -> tuple:
+    """尺码表 PIL 程序化渲染路径：LLM 提取数据 → PIL 渲染 → S3 上传"""
+    table_data = _extract_size_chart_data(ctx, source_url)
+    table_data.setdefault("subtitle", f"{product_name} Sizing Guide" if product_name else "Sizing Guide")
+
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in product_name)[:20]
+    workdir = os.path.join("/tmp", f"pil_chart_{safe_name}")
+    os.makedirs(workdir, exist_ok=True)
+    out_path = os.path.join(workdir, f"size_chart_{item.get('index', 0)}.jpg")
+
+    render_size_chart_image(table_data, out_path)
+
+    upload_name = f"shopify/pil_charts/size_chart_{safe_name}_{item.get('index', 0)}.jpg"
+    edited_url = _upload_pil_chart(ctx, out_path, upload_name)
+    return edited_url, table_data
+
+
 
 def _build_edit_prompt(
     assigned_style: str,
@@ -355,6 +447,7 @@ def _build_edit_prompt(
     构建 Gemini 风格结构化修图 Prompt。
     通过 Role → Visual DNA → Task → Steps → Output Spec → Constraints → Negative → Checklist
     的固定结构约束 Doubao 生成，确保多图风格统一、降低 AI 塑料感。
+    当存在 fidelity_retry_prompt 时追加保真反馈，指导模型针对性修正。
     """
     style_desc = _build_style_desc(style_profile)
     prompt_tmpl = STYLE_PROMPT_MAP.get(assigned_style, EDIT_PROMPT_DETAIL_EDITORIAL)
@@ -371,6 +464,24 @@ def _build_edit_prompt(
         negative_constraints=NEGATIVE_CONSTRAINTS,
         self_check=SELF_CHECK,
     )
+
+    # ---- 保真质检反馈注入（返工时使用）----
+    fidelity_retry = str(item.get("fidelity_retry_prompt", "") or "").strip()
+    fidelity_issues = item.get("fidelity_issues", [])
+    if fidelity_retry or (fidelity_issues and isinstance(fidelity_issues, list) and len(fidelity_issues) > 0):
+        prompt += "\n\n## FIDELITY CORRECTION (previous edit failed quality check)\n"
+        prompt += "The previous edit was rejected for these specific issues:\n"
+        if fidelity_issues and isinstance(fidelity_issues, list):
+            for issue in fidelity_issues:
+                prompt += f"  - {issue}\n"
+        if fidelity_retry:
+            prompt += f"\nRequired correction: {fidelity_retry}\n"
+        prompt += (
+            "\nCRITICAL: This is a RETRY. Be MORE conservative with the product body. "
+            "Focus on fixing the above issues WITHOUT altering the product's real color, "
+            "material, texture, or structure. If the issue is text-related, be extra "
+            "careful with spelling and translation accuracy."
+        )
 
     # 文字清理增强（当检测到需要处理文字时追加明确指令）
     if (
@@ -406,9 +517,9 @@ def _build_edit_prompt(
 def edit_one_image(state: EditOneInput, config: RunnableConfig, runtime: Runtime[Context]) -> EditOneOutput:
     """
     title: 单图AI修图
-    desc: 使用 Gemini 风格结构化 Prompt（Role→Visual DNA→Steps→Output Spec→Negative→Checklist）
-          约束 Doubao i2i 生成，确保多图风格统一、产品保真、无AI塑料感。失败时回退原图。
-    integrations: 图像生成
+    desc: 路由式修图——尺码表/结构化数据图走 PIL 程序化渲染（文字 100% 正确），
+          其他图片走 Gemini 风格 Prompt + i2i。失败时回退原图。
+    integrations: 图像生成/大语言模型
     """
     ctx = runtime.context
     idx = state.index
@@ -424,10 +535,30 @@ def edit_one_image(state: EditOneInput, config: RunnableConfig, runtime: Runtime
     if assigned_style == "reference_only":
         new_item: Dict[str, Any] = dict(item)
         new_item["edited_url"] = source_url
+        new_item["original_url"] = source_url
         new_item["edit_status"] = "skipped_reference_only"
         results.append(new_item)
         return EditOneOutput(results=results, index=idx + 1)
 
+    # ---- 尺码表 / 结构化数据图：走 PIL 程序化渲染 ----
+    edit_mode = str(item.get("edit_mode") or "")
+    if edit_mode == "size_chart":
+        try:
+            logger.info(f"[edit_one_image] 第 {idx + 1} 张尺码表 → PIL 程序化渲染")
+            chart_url, table_data = _edit_size_chart_pil(ctx, item, source_url, state.product_name)
+            new_item: Dict[str, Any] = dict(item)
+            new_item["edited_url"] = chart_url
+            new_item["original_url"] = source_url
+            new_item["edit_status"] = "pil_rendered"
+            new_item["edit_model"] = "pil_render"
+            new_item["edit_prompt_style"] = "size_chart_pil"
+            new_item["extracted_table_data"] = table_data
+            results.append(new_item)
+            return EditOneOutput(results=results, index=idx + 1)
+        except Exception as exc:
+            logger.warning(f"[edit_one_image] 第 {idx + 1} 张尺码表 PIL 渲染失败，回退 i2i: {exc}")
+
+    # ---- 常规图片：走 i2i ----
     try:
         client = ImageGenerationClient(ctx=ctx)
         prompt = _build_edit_prompt(assigned_style, state.product_name, state.style_profile, item)
@@ -450,6 +581,7 @@ def edit_one_image(state: EditOneInput, config: RunnableConfig, runtime: Runtime
 
     new_item: Dict[str, Any] = dict(item)
     new_item["edited_url"] = edited_url
+    new_item["original_url"] = source_url
     new_item["edit_status"] = edit_status
     new_item["edit_model"] = "doubao-seedream-5-0-260128"
     new_item["edit_prompt_style"] = assigned_style
