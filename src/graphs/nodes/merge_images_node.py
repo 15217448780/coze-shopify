@@ -9,13 +9,13 @@ from graphs.state import MergeImagesInput, MergeImagesOutput
 
 logger = logging.getLogger(__name__)
 
-MAX_CANDIDATES = 10  # 候选图片分析上限，控制处理成本
+MAX_CANDIDATES = 24  # 候选图片分析上限，兼顾产出率与处理成本
 
 
 def merge_images_node(state: MergeImagesInput, config: RunnableConfig, runtime: Runtime[Context]) -> MergeImagesOutput:
     """
     title: 图片合并去重
-    desc: 将手动上传图片与页面提取图片合并，按 URL 去重；候选超过上限时仅保留前 10 张进入分析，控制成本。
+    desc: 将手动上传图片与页面提取图片合并，按 URL 去重；候选超过上限时仅保留前 24 张进入分析，兼顾产出率与处理成本。
     """
     merged: List[File] = []
     seen: Set[str] = set()

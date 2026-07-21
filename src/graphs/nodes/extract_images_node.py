@@ -12,21 +12,37 @@ from graphs.state import ExtractImagesInput, ExtractImagesOutput, NotePage
 logger = logging.getLogger(__name__)
 
 _IMG_TAG_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
-_IMG_SRC_RE = re.compile(r'src\s*=\s*"([^"]+)"', re.IGNORECASE)
+_IMG_SRC_RE = re.compile(r'(?:src|data-src|data-original|data-lazy-src)\s*=\s*"([^"]+)"', re.IGNORECASE)
+_IMG_SRCSET_RE = re.compile(r'(?:srcset|data-srcset)\s*=\s*"([^"]+)"', re.IGNORECASE)
 _IMG_CLASS_RE = re.compile(r'class\s*=\s*"([^"]*)"', re.IGNORECASE)
 # 小红书商品图 CDN 白名单：mall-*.xhscdn.com/arkgoods/...（商品图）与 mall-*.xhscdn.com/b/...（图文详情图）
 # 天然排除 picasso-static（平台图标）、sns-avatar（头像）、qimg（平台运营图）等噪音域名
 _PRODUCT_IMG_RE = re.compile(r"^https://[a-z0-9.-]*xhscdn\.com/(?:arkgoods|b)/", re.IGNORECASE)
+_PRODUCT_URL_RE = re.compile(r"https?:\\?/\\?/[a-z0-9.-]*xhscdn\.com/(?:arkgoods|b)/[^\"'<>\\\s]+", re.IGNORECASE)
 
-_MAX_CAROUSEL_PER_PAGE = 5  # 每页轮播图取用量上限（主图候选）
-_MAX_DETAIL_PER_PAGE = 5    # 每页详情图取用量上限
+_MAX_CAROUSEL_PER_PAGE = 12  # 每页轮播图取用量上限（主图候选）
+_MAX_DETAIL_PER_PAGE = 12    # 每页详情图取用量上限
 
 
 def _normalize_url(raw_url: str) -> str:
-    url: str = html_lib.unescape(raw_url).strip()
+    url: str = html_lib.unescape(raw_url).strip().replace("\\/", "/")
+    if url.startswith("//"):
+        url = f"https:{url}"
     # 统一转为 jpg，提升下游多模态分析与图像处理的兼容性
     url = url.replace("format/webp", "format/jpg")
     return url
+
+
+def _iter_tag_urls(tag: str) -> List[str]:
+    urls: List[str] = []
+    for src_match in _IMG_SRC_RE.finditer(tag):
+        urls.append(src_match.group(1))
+    for srcset_match in _IMG_SRCSET_RE.finditer(tag):
+        for candidate in srcset_match.group(1).split(","):
+            url = candidate.strip().split(" ")[0]
+            if url:
+                urls.append(url)
+    return urls
 
 
 def _parse_page_images(page_html: str) -> Tuple[List[str], List[str]]:
@@ -38,18 +54,24 @@ def _parse_page_images(page_html: str) -> Tuple[List[str], List[str]]:
         return carousel, detail
     for tag_match in _IMG_TAG_RE.finditer(page_html):
         tag = tag_match.group(0)
-        src_match = _IMG_SRC_RE.search(tag)
-        if not src_match:
-            continue
-        url = _normalize_url(src_match.group(1))
-        if not _PRODUCT_IMG_RE.match(url) or url in seen:
-            continue
-        seen.add(url)
         class_match = _IMG_CLASS_RE.search(tag)
         class_attr = class_match.group(1) if class_match else ""
-        if "carousel-image" in class_attr:
-            carousel.append(url)
-        else:
+        for raw_url in _iter_tag_urls(tag):
+            url = _normalize_url(raw_url)
+            if not _PRODUCT_IMG_RE.match(url) or url in seen:
+                continue
+            seen.add(url)
+            if "carousel-image" in class_attr:
+                carousel.append(url)
+            else:
+                detail.append(url)
+
+    # 有些页面把详情图放在 JSON/内联状态里，不一定落到 img 标签。
+    # 这些 URL 仍按出现顺序作为详情候选补充，保持域名白名单过滤。
+    for raw_url in _PRODUCT_URL_RE.findall(page_html):
+        url = _normalize_url(raw_url)
+        if url not in seen:
+            seen.add(url)
             detail.append(url)
     return carousel, detail
 

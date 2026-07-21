@@ -20,6 +20,7 @@ MAX_BANNER = 1
 MAX_REFERENCE = 3
 MAX_PER_ANGLE = 2
 MIN_PET_USAGE = 1
+MIN_OUTPUT_IMAGES = 6
 
 
 def _score(item: Dict[str, Any], key: str = "quality_score") -> float:
@@ -143,6 +144,24 @@ def select_images_node(
                 kept.append(item)
                 seen_urls.add(url)
             if len([i for i in kept if i.get("usage") != "reference_only"]) >= MAX_KEEP:
+                break
+
+    # 当模型用途标签偏保守时，用可修复素材补足详情/场景图，避免只剩一张主图。
+    non_ref_count = len([i for i in kept if i.get("usage") != "reference_only"])
+    if non_ref_count < MIN_OUTPUT_IMAGES:
+        backfill_pool = [
+            item for item in sorted(candidates, key=_sort_key, reverse=True)
+            if str(item.get("url", "")) not in seen_urls
+            and _score(item, "repairability_score") >= 65
+            and not (item.get("has_face") and item.get("occlusion") == "heavy")
+        ]
+        for item in backfill_pool:
+            roles = _roles(item)
+            usage = "scene" if _has_pet_usage(item) or any(r in roles for r in ("scene", "lifestyle", "mood")) else "detail"
+            kept.append(_mark_usage(item, usage))
+            seen_urls.add(str(item.get("url", "")))
+            non_ref_count += 1
+            if non_ref_count >= MIN_OUTPUT_IMAGES or non_ref_count >= MAX_KEEP:
                 break
 
     # 宠物商品图册至少保留 1 张真实宠物使用/适配图（若候选中存在）。
