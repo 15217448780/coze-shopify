@@ -73,6 +73,12 @@ def _normalize(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _hard_discard_reasons(item: Dict[str, Any]) -> List[str]:
+    """硬废弃判断：仅针对图片本身不可用的情况。
+    
+    品牌 logo / 侵权风险不在此处判断：
+    - AI 模型的 infringement_risk 无商标库校验，不可信
+    - logo 清理由修图阶段 i2i 处理，不应影响素材可用性
+    """
     reasons: List[str] = []
     kind = item["image_kind"]
     if kind in {"platform_ui", "avatar", "comment_screenshot"}:
@@ -81,8 +87,6 @@ def _hard_discard_reasons(item: Dict[str, Any]) -> List[str]:
         reasons.append("商品相关性不足")
     if item["has_watermark"] and not item["watermark_cleanable"]:
         reasons.append("水印无法清理")
-    if item["has_brand_logo"] or item["infringement_risk"]:
-        reasons.append("品牌 logo 或侵权风险")
     if item["has_face"] and "detail" not in item["suitable_usages"] and "scene" not in item["suitable_usages"]:
         reasons.append("人脸明显且无法自然裁切")
     if item["product_completeness"] == "severe_crop":

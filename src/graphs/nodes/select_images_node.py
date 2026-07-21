@@ -102,7 +102,7 @@ def select_images_node(
 
     main_pool = [
         item for item in candidates
-        if "main" in _roles(item) and _score(item) >= 78 and not item.get("has_face") and not item.get("has_brand_logo")
+        if "main" in _roles(item) and _score(item) >= 78 and not item.get("has_face")
     ]
     banner_pool = [item for item in candidates if "banner" in _roles(item)]
     pet_usage_pool = [
