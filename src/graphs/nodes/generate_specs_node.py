@@ -71,12 +71,12 @@ def generate_specs_node(
     ]
     detail_cands = [
         e for e in ranked
-        if str(e.get("assigned_style", "")) in ("detail_editorial", "soft_lifestyle")
+        if str(e.get("assigned_style", "")) in ("detail_editorial", "pet_lifestyle", "soft_lifestyle")
         or str(e.get("output_role", e.get("usage", ""))) in ("detail", "scene", "lifestyle")
     ]
     lifestyle_cands = [
         e for e in ranked
-        if str(e.get("assigned_style", "")) == "soft_lifestyle"
+        if str(e.get("assigned_style", "")) in ("pet_lifestyle", "soft_lifestyle")
         or str(e.get("output_role", e.get("usage", ""))) in ("scene", "lifestyle")
     ]
     banner_cands = [
@@ -115,7 +115,7 @@ def generate_specs_node(
         logger.error(f"[generate_specs] 主图处理失败: {exc}")
         gen_methods.append(f"主图: 处理失败({exc})")
 
-    # ---- B. 详情图：4:5 1600x2000，取 detail_editorial / soft_lifestyle（最多4张）----
+    # ---- B. 详情图：4:5 1600x2000，取 detail_editorial / pet_lifestyle（最多4张）----
     detail_pool = detail_cands if detail_cands else ranked[:4]
     for idx, item in enumerate(detail_pool[:4], 1):
         name = f"{safe}-detail-{idx:02d}.jpg"
@@ -180,10 +180,10 @@ def generate_specs_node(
             gen_methods.append(f"首页图: banner处理失败({exc})")
     elif lifestyle_cands:
         home_url = str(lifestyle_cands[0].get("edited_url", ""))
-        banner_src_desc = f"soft_lifestyle候选 (score={_score(lifestyle_cands[0]):.0f})"
+        banner_src_desc = f"pet_lifestyle候选 (score={_score(lifestyle_cands[0]):.0f})"
         try:
             cover_resize_url(home_url, 1920, 1080, home_path)
-            gen_methods.append("首页图: PIL裁切1920x1080 (soft_lifestyle候选)")
+            gen_methods.append("首页图: PIL裁切1920x1080 (pet_lifestyle候选)")
             home_ok = True
         except Exception as exc:
             logger.warning(f"[generate_specs] 首页图(lifestyle)处理失败: {exc}")
@@ -202,7 +202,7 @@ def generate_specs_node(
         banner_src_desc = "无可用候选"
         gen_methods.append("首页图: 跳过(无可用候选)")
     if home_ok:
-        specs.append({"spec": "home", "name": home_name, "path": home_path, "source": "crop_resize" if (banner_cands or scene_cands) else "pad_whitespace"})
+        specs.append({"spec": "home", "name": home_name, "path": home_path, "source": "crop_resize" if (banner_cands or lifestyle_cands) else "pad_whitespace"})
 
     # ---- E. 移动端展示图：4:5 1080x1350 ----
     if main_ok:
