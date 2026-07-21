@@ -16,7 +16,18 @@ from tools.llm_utils import get_text_content, extract_json_dict
 logger = logging.getLogger(__name__)
 
 # 硬性规则关键词
-HARD_REVIEW_KEYWORDS = ["侵权", "人脸", "品牌logo", "水印残留", "商品变形", "商品改款", "AI变形"]
+HARD_REVIEW_KEYWORDS = [
+    "侵权",
+    "人脸",
+    "品牌logo",
+    "水印残留",
+    "中文文字残留",
+    "中文字符",
+    "商品变形",
+    "商品改款",
+    "AI变形",
+    "宠物变形",
+]
 
 
 def _load_llm_cfg(config: RunnableConfig) -> Dict[str, Any]:

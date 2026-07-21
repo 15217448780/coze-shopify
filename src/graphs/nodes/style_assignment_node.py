@@ -1,6 +1,6 @@
 """节点：固定风格分配
 
-把可用素材分配到四套固定 Shopify 风格，避免所有图片都被修成白底图。
+把可用素材分配到宠物买手店固定 Shopify 风格，避免所有图片都被修成白底图。
 """
 import logging
 from collections import Counter
@@ -17,9 +17,9 @@ STYLE_BY_ROLE = {
     "collection": "studio_clean",
     "banner": "banner_whitespace",
     "home": "banner_whitespace",
-    "lifestyle": "soft_lifestyle",
-    "mood": "soft_lifestyle",
-    "scene": "soft_lifestyle",
+    "lifestyle": "pet_lifestyle",
+    "mood": "pet_lifestyle",
+    "scene": "pet_lifestyle",
     "detail": "detail_editorial",
     "selling_point": "detail_editorial",
     "gallery": "detail_editorial",
@@ -57,7 +57,7 @@ def _choose_role(item: Dict[str, Any]) -> str:
 def _background_rule(style: str) -> str:
     if style == "studio_clean":
         return "warm white or light gray seamless background"
-    if style == "soft_lifestyle":
+    if style == "pet_lifestyle":
         return "warm white, light wood, light gray, or low-saturation natural background"
     if style == "detail_editorial":
         return "soft clean background that keeps material texture visible"
@@ -69,8 +69,8 @@ def _background_rule(style: str) -> str:
 def _composition_rule(style: str) -> str:
     if style == "studio_clean":
         return "centered product, 75-85% of frame, soft realistic shadow"
-    if style == "soft_lifestyle":
-        return "natural lifestyle composition, clean surroundings, product clearly visible"
+    if style == "pet_lifestyle":
+        return "pet-with-product usage composition, clean surroundings, product clearly visible, pet shows fit/scale/comfort"
     if style == "detail_editorial":
         return "close-up or partial detail composition emphasizing texture and craft"
     if style == "banner_whitespace":
@@ -85,7 +85,7 @@ def style_assignment_node(
 ) -> StyleAssignmentOutput:
     """
     title: 固定风格分配
-    desc: 按素材角色分配 studio_clean / soft_lifestyle / detail_editorial / banner_whitespace 四套固定风格。
+    desc: 按素材角色分配 studio_clean / pet_lifestyle / detail_editorial / banner_whitespace 四套固定风格。
     """
     _ = config, runtime, state.product_name, state.category
     assigned: List[Dict[str, Any]] = []
@@ -116,7 +116,15 @@ def style_assignment_node(
         item_copy["edit_intensity"] = edit_intensity
         item_copy["style_reason"] = f"{role} 素材分配到 {style}"
         item_copy["must_preserve"] = ["color", "material", "structure", "pattern", "proportions", "key details"]
-        item_copy["must_remove"] = ["watermark", "platform UI", "screenshot border", "unrelated text", "clutter"]
+        item_copy["must_remove"] = ["watermark", "platform UI", "screenshot border", "unrelated social text", "clutter"]
+        item_copy["text_language_rule"] = (
+            "Final image text must be English only. Translate Chinese product/size/function text into concise English; "
+            "remove Chinese social captions, watermarks and platform UI."
+        )
+        if item_copy.get("has_pet"):
+            item_copy["pet_display_rule"] = "Preserve the real pet and its natural posture when it demonstrates fit, scale or comfort."
+        else:
+            item_copy["pet_display_rule"] = "Do not invent a pet; use product-only or detail composition unless a pet is already present."
         item_copy["background_rule"] = _background_rule(style)
         item_copy["composition_rule"] = _composition_rule(style)
         assigned.append(item_copy)

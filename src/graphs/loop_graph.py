@@ -30,22 +30,38 @@ logger = logging.getLogger(__name__)
 # ============================================================
 # 固定风格修图 Prompt（4 套）
 # ============================================================
+TEXT_LOCALIZATION_RULE = (
+    "Text localization rule: final Shopify images must contain English text only. "
+    "If the source image contains Chinese product, size, material, function or selling-point text, "
+    "replace it with concise natural English in a premium ecommerce tone. "
+    "If the text is a watermark, social caption, platform UI, username, comment or unrelated sticker, remove it. "
+    "No Chinese characters may remain."
+)
+
+PET_BOUTIQUE_RULE = (
+    "Pet boutique rule: keep the product as the commercial hero. "
+    "When a real pet is already present and demonstrates fit, scale, comfort or use case, preserve the pet naturally "
+    "without changing breed, fur, body shape or posture. Do not invent a new pet."
+)
+
 EDIT_PROMPT_STUDIO_CLEAN = (
     "Edit this image into Shopify studio_clean product photography. {style_desc}\n"
     "Product: {name}. Background must be warm white or light gray. Center the product with soft natural light "
     "and a slight realistic shadow. Product should occupy 75-85% of the frame. Remove watermarks, platform UI, "
     "screenshot borders, cluttered background and unrelated text. "
+    "{text_localization_rule} {pet_boutique_rule} "
     "Background rule: {background_rule}. Composition rule: {composition_rule}. "
     "STRICTLY preserve the product's real color, material, structure, proportions, pattern and key details. "
-    "Do NOT add text, logos, accessories, fake details or new product features."
+    "Do NOT add unauthorized logos, accessories, fake details or new product features."
 )
 
-EDIT_PROMPT_SOFT_LIFESTYLE = (
-    "Edit this image into Shopify soft_lifestyle detail or scene photography. {style_desc}\n"
+EDIT_PROMPT_PET_LIFESTYLE = (
+    "Edit this image into Shopify pet_lifestyle detail or scene photography. {style_desc}\n"
     "Product: {name}. Preserve the real usage scene, but unify it into a clean, bright, natural, low-saturation "
-    "independent-store look. Use soft natural light and neutral warm color temperature. Background should stay "
+    "premium pet boutique look. Use soft natural light and neutral warm color temperature. Background should stay "
     "warm white, light wood, light gray, or low-saturation natural color. Remove watermarks, platform UI, clutter "
-    "and unrelated text. Background rule: {background_rule}. Composition rule: {composition_rule}. "
+    "and unrelated text. {text_localization_rule} {pet_boutique_rule} "
+    "Background rule: {background_rule}. Composition rule: {composition_rule}. "
     "Do NOT make the scene dramatic, do NOT invent props or product functions. Strictly preserve the product body."
 )
 
@@ -53,9 +69,10 @@ EDIT_PROMPT_DETAIL_EDITORIAL = (
     "Edit this image into Shopify detail_editorial photography. {style_desc}\n"
     "Product: {name}. Emphasize material, texture, craft, close-up details and real usage feel. Keep a soft clean "
     "background, natural light, neutral warm color temperature, and clear texture without over-sharpening. "
-    "Remove watermarks, stickers, platform UI and unrelated text. Background rule: {background_rule}. "
+    "Remove watermarks, stickers, platform UI and unrelated text. {text_localization_rule} {pet_boutique_rule} "
+    "Background rule: {background_rule}. "
     "Composition rule: {composition_rule}. Do NOT change product color, material, pattern or structure. "
-    "Do NOT add non-existent selling points or text."
+    "Do NOT add non-existent selling points or unauthorized text."
 )
 
 EDIT_PROMPT_BANNER_WHITESPACE = (
@@ -63,13 +80,15 @@ EDIT_PROMPT_BANNER_WHITESPACE = (
     "Product: {name}. Create a wide 16:9-friendly composition with the product on the left or right side and "
     "generous clean whitespace on the other side. Background may be extended only as warm white, light gray, "
     "light wood or low-saturation natural background. Use soft natural light. Remove all promotional text, logos, "
-    "watermarks and platform UI. Background rule: {background_rule}. Composition rule: {composition_rule}. "
+    "watermarks and platform UI. {text_localization_rule} {pet_boutique_rule} "
+    "Background rule: {background_rule}. Composition rule: {composition_rule}. "
     "Only extend background and whitespace; do NOT redesign the product or generate fake details."
 )
 
 STYLE_PROMPT_MAP = {
     "studio_clean": EDIT_PROMPT_STUDIO_CLEAN,
-    "soft_lifestyle": EDIT_PROMPT_SOFT_LIFESTYLE,
+    "pet_lifestyle": EDIT_PROMPT_PET_LIFESTYLE,
+    "soft_lifestyle": EDIT_PROMPT_PET_LIFESTYLE,
     "detail_editorial": EDIT_PROMPT_DETAIL_EDITORIAL,
     "banner_whitespace": EDIT_PROMPT_BANNER_WHITESPACE,
 }
@@ -231,13 +250,19 @@ def edit_one_image(state: EditOneInput, config: RunnableConfig, runtime: Runtime
             style_desc=style_desc,
             background_rule=item.get("background_rule", ""),
             composition_rule=item.get("composition_rule", ""),
+            text_localization_rule=item.get("text_language_rule", TEXT_LOCALIZATION_RULE),
+            pet_boutique_rule=item.get("pet_display_rule", PET_BOUTIQUE_RULE),
         )
 
         # 文字清理增强
-        if item.get("needs_text_cleanup") or item.get("text_ratio") in {"low", "medium", "high"}:
+        if (
+            item.get("needs_text_cleanup")
+            or item.get("needs_chinese_to_english")
+            or item.get("text_ratio") in {"low", "medium", "high"}
+        ):
             prompt += (
-                " This image contains overlaid marketing text: remove ALL text completely "
-                "and naturally reconstruct the areas covered by text."
+                " Text handling is mandatory: translate useful Chinese product information into English, "
+                "remove irrelevant text, and verify that no Chinese characters remain."
             )
         if item.get("edit_intensity") == "heavy":
             prompt += (

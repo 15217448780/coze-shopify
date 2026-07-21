@@ -19,6 +19,7 @@ MAX_LIFESTYLE = 3
 MAX_BANNER = 1
 MAX_REFERENCE = 3
 MAX_PER_ANGLE = 2
+MIN_PET_USAGE = 1
 
 
 def _score(item: Dict[str, Any], key: str = "quality_score") -> float:
@@ -72,6 +73,10 @@ def _mark_usage(item: Dict[str, Any], usage: str) -> Dict[str, Any]:
     return item_copy
 
 
+def _has_pet_usage(item: Dict[str, Any]) -> bool:
+    return bool(item.get("has_pet")) and str(item.get("pet_product_relationship", "none")) not in {"none", "unclear"}
+
+
 def select_images_node(
     state: SelectImagesInput, config: RunnableConfig, runtime: Runtime[Context]
 ) -> SelectImagesOutput:
@@ -99,6 +104,10 @@ def select_images_node(
         if "main" in _roles(item) and _score(item) >= 78 and not item.get("has_face") and not item.get("has_brand_logo")
     ]
     banner_pool = [item for item in candidates if "banner" in _roles(item)]
+    pet_usage_pool = [
+        item for item in candidates
+        if _has_pet_usage(item) and any(role in _roles(item) for role in ("lifestyle", "mood", "scene", "detail"))
+    ]
     lifestyle_pool = [
         item for item in candidates
         if any(role in _roles(item) for role in ("lifestyle", "mood", "scene"))
@@ -113,6 +122,10 @@ def select_images_node(
     lifestyle_cands = [
         _mark_usage(i, "scene") for i in _dedupe_angle(sorted(lifestyle_pool, key=_sort_key, reverse=True), MAX_LIFESTYLE)
     ]
+    pet_usage_cands = [
+        _mark_usage(i, "scene")
+        for i in _dedupe_angle(sorted(pet_usage_pool, key=_sort_key, reverse=True), MAX_LIFESTYLE)
+    ]
     detail_cands = [
         _mark_usage(i, "detail") for i in _dedupe_angle(sorted(detail_pool, key=_sort_key, reverse=True), MAX_DETAIL)
     ]
@@ -123,7 +136,7 @@ def select_images_node(
 
     kept: List[Dict[str, Any]] = []
     seen_urls = set()
-    for bucket in (main_cands, banner_cands, detail_cands, lifestyle_cands, reference_cands):
+    for bucket in (main_cands, pet_usage_cands, banner_cands, detail_cands, lifestyle_cands, reference_cands):
         for item in bucket:
             url = str(item.get("url", ""))
             if url and url not in seen_urls:
@@ -131,6 +144,24 @@ def select_images_node(
                 seen_urls.add(url)
             if len([i for i in kept if i.get("usage") != "reference_only"]) >= MAX_KEEP:
                 break
+
+    # 宠物商品图册至少保留 1 张真实宠物使用/适配图（若候选中存在）。
+    non_ref_kept = [i for i in kept if i.get("usage") != "reference_only"]
+    if pet_usage_cands and sum(1 for i in non_ref_kept if _has_pet_usage(i)) < MIN_PET_USAGE:
+        pet_pick = pet_usage_cands[0]
+        pet_url = str(pet_pick.get("url", ""))
+        if pet_url and pet_url not in seen_urls:
+            replace_idx = None
+            for idx, existing in enumerate(kept):
+                if existing.get("usage") in {"detail", "banner"} and not _has_pet_usage(existing):
+                    replace_idx = idx
+                    break
+            if replace_idx is not None:
+                seen_urls.discard(str(kept[replace_idx].get("url", "")))
+                kept[replace_idx] = pet_pick
+            else:
+                kept.append(pet_pick)
+            seen_urls.add(pet_url)
 
     # 没有合格主图时，尝试用可修复潜力最高的商品图生成主图候选，并强制标记人工复审原因。
     if not any(item.get("usage") == "main" for item in kept):
@@ -166,6 +197,7 @@ def select_images_node(
         f"分层统计：{dict(level_counts)}",
         f"推荐风格统计：{dict(style_counts)}",
         f"主图候选最高分 {main_candidate_score:.0f}，详情/场景最高分 {detail_candidate_score:.0f}",
+        f"宠物使用/适配图 {len([i for i in kept_output if _has_pet_usage(i)])} 张；图片中文字必须输出为英文，中文平台/水印/无关字需删除",
     ]
     if not main_candidate_score:
         notes.append("无可生成主图的素材，后续会进入失败/人工复审")

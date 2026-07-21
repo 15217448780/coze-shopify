@@ -1,4 +1,4 @@
-"""Shopify 主题风格模板节点：输出四套固定风格系统。"""
+"""Shopify 主题风格模板节点：输出宠物买手店固定风格系统。"""
 from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 from coze_coding_utils.runtime_ctx.context import Context
@@ -12,37 +12,43 @@ def theme_style_profile_node(
 ) -> ThemeStyleProfileOutput:
     """
     title: Shopify主题风格模板
-    desc: 生成 studio_clean / soft_lifestyle / detail_editorial / banner_whitespace 四套固定风格，避免所有图片都被白底化。
+    desc: 生成 studio_clean / pet_lifestyle / detail_editorial / banner_whitespace 四套固定风格，并固定宠物商铺图册结构与英文文案规则。
     """
     _ = config, runtime.context, state.product_name
 
     style_profile: dict[str, object] = {
-        "style_name": "shopify_fixed_four_style_system",
+        "style_name": "pet_boutique_gallery_system",
         "global": {
             "lighting": "soft natural daylight, even exposure",
             "color_temperature": "neutral warm",
             "contrast": "medium",
             "saturation": "natural, not vivid",
             "texture": "realistic product texture, not plastic",
+            "store_positioning": "premium pet boutique / buyer-selected pet products",
+            "gallery_mix": "about 40% clean product-only images, 40% pet-with-product usage images, 20% detail/size/function images",
+            "pet_display_rule": "for wearable, carrier, leash, harness, raincoat, cooling vest and apparel products, include real pet usage images whenever source material allows",
+            "product_display_rule": "the product must remain the commercial hero; pets prove fit, scale and comfort but must not obscure key product structure",
+            "text_language": "English only on output images",
         },
         "studio_clean": {
             "background": "warm white or light gray",
             "lighting": "soft natural daylight",
             "composition": "centered, product occupies 75%-85%",
             "shadow": "soft realistic shadow",
+            "pet_rule": "product-only preferred; pet is optional only if it improves scale without hiding the product",
             "use_for": ["main", "collection"],
         },
-        "soft_lifestyle": {
+        "pet_lifestyle": {
             "background": "warm white, light wood, light gray, low-saturation natural scene",
             "lighting": "soft daylight, neutral warm",
-            "composition": "natural lifestyle composition with clean surroundings",
+            "composition": "natural pet-with-product composition with clean surroundings; show fit, scale, comfort and use case",
             "shadow": "natural soft shadow",
             "use_for": ["detail", "lifestyle", "mood"],
         },
         "detail_editorial": {
             "background": "soft clean background",
             "lighting": "natural light, texture visible",
-            "composition": "close-up or partial detail, material and craft emphasized",
+            "composition": "close-up or partial detail, material, craft, buckles, zippers, straps, fabric and sizing information emphasized",
             "shadow": "soft",
             "use_for": ["detail", "selling_point", "gallery"],
         },
@@ -53,12 +59,20 @@ def theme_style_profile_node(
             "shadow": "soft natural",
             "use_for": ["banner", "home"],
         },
+        "text_localization": {
+            "output_language": "English",
+            "rule": "If source images contain Chinese product, size, function or selling-point text, replace it with concise natural English; remove platform UI, watermarks, social captions and unrelated text.",
+            "forbidden": "No Chinese characters may remain in final Shopify output images.",
+            "tone": "short premium ecommerce copy, not loud marketplace copy",
+        },
         "global_forbidden": [
             "change product color",
             "change product material",
             "change product structure",
-            "add logo",
-            "add text",
+            "add unauthorized logo",
+            "add unrelated text",
+            "leave Chinese text visible",
+            "leave social platform UI or watermark visible",
             "fake details",
             "Xiaohongshu heavy filter",
             "plastic AI look",

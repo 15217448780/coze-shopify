@@ -51,10 +51,22 @@ def _normalize(item: Dict[str, Any]) -> Dict[str, Any]:
         item.get("infringement_risk", item.get("has_infringement_risk")), False
     )
     normalized["text_ratio"] = str(item.get("text_ratio", "none") or "none")
+    normalized["text_language"] = str(item.get("text_language", "none") or "none")
+    normalized["has_chinese_text"] = _to_bool(item.get("has_chinese_text"), False)
+    normalized["needs_chinese_to_english"] = _to_bool(
+        item.get("needs_chinese_to_english"),
+        normalized["has_chinese_text"] or normalized["text_language"] in {"chinese", "mixed"},
+    )
+    normalized["text_handling"] = str(item.get("text_handling", "none") or "none")
+    normalized["english_text_suggestion"] = str(item.get("english_text_suggestion", "") or "")
     normalized["product_completeness"] = str(item.get("product_completeness", "full") or "full")
     normalized["occlusion"] = str(item.get("occlusion", "none") or "none")
     normalized["resolution_estimate"] = str(item.get("resolution_estimate", "medium") or "medium")
     normalized["angle_tag"] = str(item.get("angle_tag", "other") or "other")
+    normalized["has_pet"] = _to_bool(item.get("has_pet"), False)
+    normalized["pet_species"] = str(item.get("pet_species", "none") or "none")
+    normalized["pet_product_relationship"] = str(item.get("pet_product_relationship", "none") or "none")
+    normalized["pet_display_value"] = str(item.get("pet_display_value", "none") or "none")
     normalized["suitable_usages"] = _as_list(item.get("suitable_usages") or item.get("usable_roles"))
     normalized["reject_reasons"] = _as_list(item.get("reject_reasons"))
     return normalized
@@ -88,17 +100,23 @@ def _classify(item: Dict[str, Any]) -> Dict[str, Any]:
     score = item["quality_score"]
     hard_reasons = _hard_discard_reasons(item)
     usages = set(item["suitable_usages"])
-    is_scene = item["angle_tag"] in {"scene", "flat_lay"} or bool(usages & {"scene", "banner"})
+    is_pet_usage = item["has_pet"] and item["pet_product_relationship"] not in {"none", "unclear"}
+    is_scene = item["angle_tag"] in {"scene", "flat_lay", "fit_on_pet", "inside_carrier"} or bool(usages & {"scene", "banner"})
     is_detail = item["angle_tag"] == "detail_closeup" or bool(usages & {"detail", "selling_point"})
     has_cleanup = item["has_watermark"] or item["text_ratio"] in {"low", "medium", "high"}
+    has_text_localization = item["needs_chinese_to_english"]
 
     repairability = score
     if item["is_product_image"]:
         repairability += 12
     if is_scene or is_detail:
         repairability += 8
+    if is_pet_usage:
+        repairability += 10
     if has_cleanup and item["watermark_cleanable"]:
         repairability += 6
+    if has_text_localization:
+        repairability += 4
     if item["product_completeness"] == "partial":
         repairability -= 8
     if item["occlusion"] == "partial":
@@ -108,6 +126,8 @@ def _classify(item: Dict[str, Any]) -> Dict[str, Any]:
     style_potential = score
     if is_scene:
         style_potential += 14
+    if is_pet_usage:
+        style_potential += 12
     if is_detail:
         style_potential += 10
     if item["text_ratio"] == "high":
@@ -121,17 +141,19 @@ def _classify(item: Dict[str, Any]) -> Dict[str, Any]:
     elif score >= 85:
         repair_level = "light"
         roles = ["main", "gallery", "detail"] if item["is_product_image"] else ["detail", "lifestyle"]
+        if is_pet_usage:
+            roles = ["scene", "detail", "gallery"]
         recommended_style = "studio_clean" if item["is_product_image"] else "soft_lifestyle"
     elif score >= 70:
         repair_level = "light" if not has_cleanup else "medium"
-        roles = ["detail", "gallery", "lifestyle"] if is_scene else ["detail", "gallery"]
+        roles = ["scene", "detail", "gallery"] if is_pet_usage else (["detail", "gallery", "lifestyle"] if is_scene else ["detail", "gallery"])
         if item["is_product_image"] and score >= 80:
             roles.insert(0, "main")
-        recommended_style = "soft_lifestyle" if is_scene else "detail_editorial"
+        recommended_style = "pet_lifestyle" if is_pet_usage else ("soft_lifestyle" if is_scene else "detail_editorial")
     elif score >= 55 and repairability_score >= 75:
         repair_level = "medium" if item["text_ratio"] != "high" else "heavy"
-        roles = ["detail", "lifestyle"] if is_scene else ["detail", "gallery"]
-        recommended_style = "soft_lifestyle" if is_scene else "detail_editorial"
+        roles = ["scene", "detail"] if is_pet_usage else (["detail", "lifestyle"] if is_scene else ["detail", "gallery"])
+        recommended_style = "pet_lifestyle" if is_pet_usage else ("soft_lifestyle" if is_scene else "detail_editorial")
     elif score >= 40 and style_potential_score >= 75:
         repair_level = "reference_only"
         roles = ["reference_only"]
@@ -147,6 +169,8 @@ def _classify(item: Dict[str, Any]) -> Dict[str, Any]:
         recommended_style = "banner_whitespace"
     if is_detail and repair_level not in {"discard", "reference_only"}:
         roles.append("selling_point")
+    if is_pet_usage and repair_level not in {"discard", "reference_only"}:
+        roles.insert(0, "scene")
 
     item["repairability_score"] = round(repairability_score, 1)
     item["style_potential_score"] = round(style_potential_score, 1)
@@ -154,6 +178,7 @@ def _classify(item: Dict[str, Any]) -> Dict[str, Any]:
     item["repair_level"] = repair_level
     item["recommended_style"] = recommended_style
     item["discard_reasons"] = hard_reasons
+    item["needs_text_cleanup"] = bool(has_cleanup or has_text_localization)
     item["reason"] = (
         "可用于多风格 Shopify 素材"
         if repair_level not in {"discard", "reference_only"}
