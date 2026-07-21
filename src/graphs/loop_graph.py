@@ -12,7 +12,6 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from langgraph.runtime import Runtime
 from coze_coding_utils.runtime_ctx.context import Context
 from coze_coding_dev_sdk import LLMClient, ImageGenerationClient
-from coze_coding_dev_sdk.s3 import S3SyncStorage
 from graphs.state import (
     AnalysisLoopState,
     AnalyzeOneInput,
@@ -25,7 +24,6 @@ from graphs.state import (
 )
 from tools.retry_utils import call_with_retry
 from tools.llm_utils import get_text_content, extract_json_dict
-from tools.image_ops import render_size_chart_image
 
 logger = logging.getLogger(__name__)
 
@@ -405,6 +403,7 @@ def _extract_size_chart_data(ctx, source_url: str) -> dict:
 
 def _upload_pil_chart(ctx, local_path: str, file_name: str) -> str:
     """将 PIL 渲染的本地图片上传到 S3 并返回签名 URL"""
+    from coze_coding_dev_sdk.s3 import S3SyncStorage
     storage = S3SyncStorage(
         endpoint_url=os.getenv("COZE_BUCKET_ENDPOINT_URL"),
         access_key="",
@@ -421,6 +420,7 @@ def _upload_pil_chart(ctx, local_path: str, file_name: str) -> str:
 
 def _edit_size_chart_pil(ctx, item: Dict[str, Any], source_url: str, product_name: str) -> tuple:
     """尺码表 PIL 程序化渲染路径：LLM 提取数据 → PIL 渲染 → S3 上传"""
+    from tools.image_ops import render_size_chart_image
     table_data = _extract_size_chart_data(ctx, source_url)
     table_data.setdefault("subtitle", f"{product_name} Sizing Guide" if product_name else "Sizing Guide")
 
