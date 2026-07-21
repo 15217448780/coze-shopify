@@ -53,3 +53,6 @@ __pycache__/
 
 # CodeGraph index
 .codegraph
+
+# Installed skills (re-install via npx skills add)
+.agents/
