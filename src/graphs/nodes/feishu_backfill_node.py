@@ -177,7 +177,7 @@ def feishu_backfill_node(state: FeishuBackfillInput, config: RunnableConfig, run
             "是否返工过": "否",
             "返工次数": 0,
             "返工原因": "",
-            "修图模型": "doubao-seedream-4.5",
+            "修图模型": "doubao-seedream-4-5-251128",
             "规格图生成方式": state.spec_gen_method,
             "主图 alt text": alt_texts.get("main", ""),
             "详情图 alt text": alt_texts.get("detail", ""),

@@ -2,7 +2,7 @@
 修图分支节点（4 个独立图像生成节点 + 1 个合并节点）
 
 每个分支节点在 Coze 平台配置为"图像生成"技能类型，
-使用 doubao-seedream-4.5 模型，通过 Gemini 风格结构化 Prompt 约束输出。
+使用 doubao-seedream-4-5-251128 模型，通过 Gemini 风格结构化 Prompt 约束输出。
 分支按 assigned_style 过滤图片，复用 edit_loop_graph 子图执行修图。
 """
 import logging

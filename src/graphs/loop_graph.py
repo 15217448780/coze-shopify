@@ -500,7 +500,7 @@ def edit_one_image(state: EditOneInput, config: RunnableConfig, runtime: Runtime
 
         target_size = SIZE_MAP.get(assigned_style, "1:1")
         resp = call_with_retry(
-            lambda: client.generate(prompt=prompt, image=source_url, size=target_size, model="doubao-seedream-4.5"),
+            lambda: client.generate(prompt=prompt, image=source_url, size=target_size, model="doubao-seedream-4-5-251128"),
             retries=2,
             delay=3.0,
         )
@@ -519,7 +519,7 @@ def edit_one_image(state: EditOneInput, config: RunnableConfig, runtime: Runtime
     new_item["edited_url"] = edited_url
     new_item["original_url"] = source_url
     new_item["edit_status"] = edit_status
-    new_item["edit_model"] = "doubao-seedream-4.5"
+    new_item["edit_model"] = "doubao-seedream-4-5-251128"
     new_item["edit_prompt_style"] = assigned_style
     results.append(new_item)
     return EditOneOutput(results=results, index=idx + 1)
