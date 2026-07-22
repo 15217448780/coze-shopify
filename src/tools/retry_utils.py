@@ -1,7 +1,7 @@
 """通用重试工具：为外部接口调用提供失败重试能力"""
 import time
 import logging
-from typing import Callable, TypeVar, Tuple, Type
+from typing import Callable, Optional, TypeVar, Tuple, Type
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +26,7 @@ def call_with_retry(
     :return: func 的返回值
     :raises: 所有重试均失败时抛出最后一次异常
     """
-    last_exc: BaseException | None = None
+    last_exc: Optional[BaseException] = None
     for attempt in range(retries + 1):
         try:
             return func()

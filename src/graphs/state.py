@@ -64,22 +64,17 @@ class GlobalState(BaseModel):
     output_style_summary: str = Field(default="", description="最终分配风格摘要")
     # ---- 风格模板 ----
     style_profile: Dict[str, Any] = Field(default={}, description="Shopify 主题风格模板 JSON")
-    # ---- 修图 ----
-    edited_images: List[Dict[str, Any]] = Field(default=[], description="修图后的图片（含失败回退信息）")
-    # ---- 主体保真质检 ----
-    fidelity_results: List[Dict[str, Any]] = Field(default=[], description="每张修图后图片的保真质检结果")
-    fidelity_score: float = Field(default=0.0, description="主体保真评分（0-100，取最低值）")
-    has_retried: bool = Field(default=False, description="是否已返工过")
-    retry_count: int = Field(default=0, description="返工次数")
-    retry_reasons: List[str] = Field(default=[], description="返工原因列表")
+    # ---- 修图分支结果 ----
+    main_edited: List[Dict[str, Any]] = Field(default=[], description="主图分支修图结果")
+    detail_edited: List[Dict[str, Any]] = Field(default=[], description="详情图分支修图结果")
+    lifestyle_edited: List[Dict[str, Any]] = Field(default=[], description="场景图分支修图结果")
+    banner_edited: List[Dict[str, Any]] = Field(default=[], description="Banner 分支修图结果")
+    edited_images: List[Dict[str, Any]] = Field(default=[], description="合并后的全部修图结果")
     # ---- 规格图 ----
     spec_files: List[Dict[str, Any]] = Field(default=[], description="Shopify 规格图本地文件（spec/name/path/source）")
     spec_gen_method: str = Field(default="", description="规格图生成方式（PIL裁切/扩图/留白等）")
     main_source: str = Field(default="", description="主图来源（原图 URL 或候选编号）")
     banner_source: str = Field(default="", description="Banner 来源（原图 URL 或候选编号）")
-    # ---- 风格一致性质检 ----
-    style_review_results: Dict[str, Any] = Field(default={}, description="风格一致性质检结果")
-    style_score: float = Field(default=0.0, description="风格一致性评分（0-100）")
     # ---- 上传结果 ----
     main_image_url: str = Field(default="", description="主图链接")
     gallery_image_urls: List[str] = Field(default=[], description="画廊图链接列表")
@@ -89,10 +84,6 @@ class GlobalState(BaseModel):
     mobile_image_url: str = Field(default="", description="移动端展示图链接")
     all_output_urls: List[str] = Field(default=[], description="全部输出图片链接")
     process_warnings: List[str] = Field(default=[], description="处理过程告警（兜底/失败信息）")
-    # ---- 质量复审 ----
-    quality_score: float = Field(default=0.0, description="图片质量评分（0-100）")
-    needs_review: bool = Field(default=True, description="是否建议人工复审")
-    review_reasons: List[str] = Field(default=[], description="复审原因列表")
     # ---- 结果回填 ----
     process_status: str = Field(default="处理中", description="素材状态：处理中/处理完成/处理失败")
     result_record: Dict[str, Any] = Field(default={}, description="结构化处理结果记录")
@@ -135,11 +126,6 @@ class GraphOutput(BaseModel):
     collection_image_url: str = Field(..., description="集合页图链接")
     home_image_url: str = Field(..., description="首页图链接")
     mobile_image_url: str = Field(..., description="移动端图链接")
-    quality_score: float = Field(..., description="图片质量评分（0-100）")
-    fidelity_score: float = Field(default=0.0, description="主体保真评分（0-100）")
-    style_score: float = Field(default=0.0, description="风格一致性评分（0-100）")
-    needs_review: bool = Field(..., description="是否建议人工复审")
-    review_reasons: List[str] = Field(..., description="复审原因")
     spec_gen_method: str = Field(default="", description="规格图生成方式")
     feishu_record_id: str = Field(..., description="飞书记录 ID")
     feishu_table_url: str = Field(..., description="飞书数据表链接")
@@ -286,33 +272,69 @@ class EditLoopOutput(BaseModel):
     edited_images: List[Dict[str, Any]] = Field(default=[], description="修图后的图片（含失败回退信息）")
 
 
+
 # ============================================================
-# 节点 9：主体保真质检（Agent）
+# 修图分支节点（4 个独立图像生成节点 + 1 个合并节点）
 # ============================================================
-class ProductFidelityReviewInput(BaseModel):
-    """主体保真质检节点的输入"""
-    kept_images: List[Dict[str, Any]] = Field(default=[], description="原始保留图片（含 url）")
-    edited_images: List[Dict[str, Any]] = Field(default=[], description="修图后图片（含 url）")
+class EditMainInput(BaseModel):
+    """主图修图分支输入"""
+    kept_images: List[Dict[str, Any]] = Field(default=[], description="全量保留图片")
     product_name: str = Field(default="", description="商品名称")
     style_profile: Dict[str, Any] = Field(default={}, description="风格模板")
-    has_retried: bool = Field(default=False, description="是否已返工过")
 
 
-class ProductFidelityReviewOutput(BaseModel):
-    """主体保真质检节点的输出"""
-    edited_images: List[Dict[str, Any]] = Field(default=[], description="通过保真质检后保留的修图图片")
-    fidelity_results: List[Dict[str, Any]] = Field(default=[], description="每张图片的保真质检结果")
-    fidelity_score: float = Field(default=0.0, description="主体保真评分（0-100，取最低值）")
-    has_retried: bool = Field(default=False, description="是否已返工过")
-    retry_count: int = Field(default=0, description="返工次数")
-    retry_reasons: List[str] = Field(default=[], description="返工原因列表")
+class EditMainOutput(BaseModel):
+    """主图修图分支输出"""
+    main_edited: List[Dict[str, Any]] = Field(default=[], description="主图分支修图结果")
 
 
-class FidelityCheckInput(BaseModel):
-    """保真质检条件节点的输入"""
-    fidelity_score: float = Field(default=0.0, description="主体保真评分")
-    has_retried: bool = Field(default=False, description="是否已返工过")
+class EditDetailInput(BaseModel):
+    """详情图修图分支输入"""
+    kept_images: List[Dict[str, Any]] = Field(default=[], description="全量保留图片")
+    product_name: str = Field(default="", description="商品名称")
+    style_profile: Dict[str, Any] = Field(default={}, description="风格模板")
 
+
+class EditDetailOutput(BaseModel):
+    """详情图修图分支输出"""
+    detail_edited: List[Dict[str, Any]] = Field(default=[], description="详情图分支修图结果")
+
+
+class EditLifestyleInput(BaseModel):
+    """场景图修图分支输入"""
+    kept_images: List[Dict[str, Any]] = Field(default=[], description="全量保留图片")
+    product_name: str = Field(default="", description="商品名称")
+    style_profile: Dict[str, Any] = Field(default={}, description="风格模板")
+
+
+class EditLifestyleOutput(BaseModel):
+    """场景图修图分支输出"""
+    lifestyle_edited: List[Dict[str, Any]] = Field(default=[], description="场景图分支修图结果")
+
+
+class EditBannerInput(BaseModel):
+    """Banner 修图分支输入"""
+    kept_images: List[Dict[str, Any]] = Field(default=[], description="全量保留图片")
+    product_name: str = Field(default="", description="商品名称")
+    style_profile: Dict[str, Any] = Field(default={}, description="风格模板")
+
+
+class EditBannerOutput(BaseModel):
+    """Banner 修图分支输出"""
+    banner_edited: List[Dict[str, Any]] = Field(default=[], description="Banner 分支修图结果")
+
+
+class MergeEditResultsInput(BaseModel):
+    """修图结果合并节点输入"""
+    main_edited: List[Dict[str, Any]] = Field(default=[], description="主图分支修图结果")
+    detail_edited: List[Dict[str, Any]] = Field(default=[], description="详情图分支修图结果")
+    lifestyle_edited: List[Dict[str, Any]] = Field(default=[], description="场景图分支修图结果")
+    banner_edited: List[Dict[str, Any]] = Field(default=[], description="Banner 分支修图结果")
+
+
+class MergeEditResultsOutput(BaseModel):
+    """修图结果合并节点输出"""
+    edited_images: List[Dict[str, Any]] = Field(default=[], description="合并后的全部修图结果")
 
 # ============================================================
 # 节点 10：Shopify 五规格图生成（纯 PIL，禁止二次图生图）
@@ -331,26 +353,6 @@ class GenerateSpecsOutput(BaseModel):
     spec_gen_method: str = Field(default="", description="规格图生成方式说明")
     main_source: str = Field(default="", description="主图来源")
     banner_source: str = Field(default="", description="Banner 来源")
-
-
-# ============================================================
-# 节点 11：风格一致性质检（Agent）
-# ============================================================
-class StyleConsistencyReviewInput(BaseModel):
-    """风格一致性质检节点的输入"""
-    main_image_url: str = Field(default="", description="主图链接")
-    detail_image_urls: List[str] = Field(default=[], description="详情图链接列表")
-    collection_image_url: str = Field(default="", description="集合页图链接")
-    home_image_url: str = Field(default="", description="首页图链接")
-    mobile_image_url: str = Field(default="", description="移动端图链接")
-    style_profile: Dict[str, Any] = Field(default={}, description="风格模板")
-    product_name: str = Field(default="", description="商品名称")
-
-
-class StyleConsistencyReviewOutput(BaseModel):
-    """风格一致性质检节点的输出"""
-    style_review_results: Dict[str, Any] = Field(default={}, description="风格一致性质检详细结果")
-    style_score: float = Field(default=0.0, description="风格一致性评分（0-100）")
 
 
 # ============================================================
@@ -380,28 +382,7 @@ class FinalizeUploadOutput(BaseModel):
     process_status: str = Field(default="", description="素材状态")
 
 
-# ============================================================
-# 节点 13：质量终审（Agent）
-# ============================================================
-class QualityReviewInput(BaseModel):
-    """质量终审节点的输入"""
-    main_image_url: str = Field(default="", description="主图链接")
-    detail_image_urls: List[str] = Field(default=[], description="详情图链接列表")
-    home_image_url: str = Field(default="", description="首页推荐图链接")
-    product_name: str = Field(default="", description="商品名称")
-    category: str = Field(default="", description="商品分类")
-    process_warnings: List[str] = Field(default=[], description="处理过程告警")
-    quality_score: float = Field(default=0.0, description="原图质量评分")
-    fidelity_score: float = Field(default=0.0, description="主体保真评分")
-    style_score: float = Field(default=0.0, description="风格一致性评分")
 
-
-class QualityReviewOutput(BaseModel):
-    """质量终审节点的输出"""
-    quality_score: float = Field(default=0.0, description="最终图片质量评分（0-100）")
-    needs_review: bool = Field(default=True, description="是否建议人工复审")
-    review_reasons: List[str] = Field(default=[], description="复审原因列表")
-    process_status: str = Field(default="", description="最终素材状态")
 
 
 # ============================================================
@@ -428,22 +409,15 @@ class FeishuBackfillInput(BaseModel):
     home_image_url: str = Field(default="", description="首页推荐图链接")
     mobile_image_url: str = Field(default="", description="移动端展示图链接")
     all_output_urls: List[str] = Field(default=[], description="全部输出图片链接")
-    quality_score: float = Field(default=0.0, description="图片质量评分")
-    fidelity_score: float = Field(default=0.0, description="主体保真评分")
-    style_score: float = Field(default=0.0, description="风格一致性评分")
+
     best_raw_score: float = Field(default=0.0, description="原图最高评分")
     main_candidate_score: float = Field(default=0.0, description="主图候选评分")
     detail_candidate_score: float = Field(default=0.0, description="详情图候选评分")
     repairable_image_count: int = Field(default=0, description="可修复图片数量")
     reference_image_count: int = Field(default=0, description="仅参考图片数量")
     output_style_summary: str = Field(default="", description="最终分配风格摘要")
-    needs_review: bool = Field(default=True, description="是否建议人工复审")
-    review_reasons: List[str] = Field(default=[], description="复审原因列表")
     process_status: str = Field(default="", description="素材状态")
     style_profile: Dict[str, Any] = Field(default={}, description="风格模板")
-    has_retried: bool = Field(default=False, description="是否返工过")
-    retry_count: int = Field(default=0, description="返工次数")
-    retry_reasons: List[str] = Field(default=[], description="返工原因")
     spec_gen_method: str = Field(default="", description="规格图生成方式")
     main_source: str = Field(default="", description="主图来源")
     banner_source: str = Field(default="", description="Banner 来源")

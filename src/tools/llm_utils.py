@@ -1,7 +1,7 @@
 """LLM 响应处理工具：安全提取文本内容与 JSON 对象"""
 import json
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 def get_text_content(content: Any) -> str:
@@ -32,7 +32,7 @@ def extract_json_dict(text: str) -> Dict[str, Any]:
         raise ValueError("LLM 响应为空，无法解析 JSON")
     cleaned: str = text.strip()
 
-    candidate: str | None = None
+    candidate: Optional[str] = None
     fenced = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", cleaned, re.DOTALL)
     if fenced is not None:
         candidate = fenced.group(1)

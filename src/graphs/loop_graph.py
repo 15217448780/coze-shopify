@@ -33,12 +33,11 @@ logger = logging.getLogger(__name__)
 # 设计原则：
 #   1. 身份锚定：给模型明确的“职业角色”，约束输出风格范围
 #   2. 视觉DNA前置：所有风格共享统一视觉系统，确保多图一致性
-#   3. 分步编辑指令：引导模型按顺序处理，避免遗漏
-#   4. 输出规格明确：描述期望的输出图片属性
-#   5. 自检清单：让模型在输出前“自检”，减少AI塑料感/幻觉
-#   6. 负面约束显式化：明确列出禁止项
+#   3. 任务指令精简：~150词/模板，避免模型失焦
+#   4. 统一质量标准（QUALITY_BAR）：合并输出规格+负面约束
+#   5. Aspect Ratio 收尾：每个 Prompt 明确指定宽高比
 #
-# 结构：Role → Visual DNA → Task → Steps → Output Spec → Constraints → Negative → Checklist
+# 结构：Role → Visual DNA → Task → Quality Bar → Aspect Ratio
 # ============================================================
 
 # ---------- 角色锚定（所有风格共享）----------
@@ -75,145 +74,98 @@ PET_BOUTIQUE_RULE = (
     "Do NOT add a pet that wasn't in the original. Do NOT remove a pet that was in the original."
 )
 
-# ---------- 输出规格（所有风格共享）----------
-OUTPUT_SPEC = (
-    "OUTPUT SPECIFICATION: "
-    "- Photorealistic product photography, indistinguishable from a real studio shoot\n"
-    "- No visible AI artifacts: no melting edges, no warped geometry, no hallucinated details\n"
-    "- No plastic/smooth/waxy skin on materials — real texture must be preserved\n"
-    "- No over-sharpening halos, no over-saturation, no HDR look\n"
-    "- Resolution: high detail, suitable for 2048x2048 print\n"
-    "- File should look like a professional e-commerce listing photo, not an AI render"
+# ---------- 统一质量标准（替代原 OUTPUT_SPEC + NEGATIVE_CONSTRAINTS + SELF_CHECK）----------
+QUALITY_BAR = (
+    "QUALITY: Photorealistic product photography, real studio shoot look. "
+    "Preserve exact product color, material texture (visible grain/weave), structure, proportions. "
+    "No AI artifacts, no plastic/waxy surfaces, no over-sharpening, no HDR. "
+    "No added logos, watermarks, or text. English text only — zero Chinese characters. "
+    "Soft diffused daylight, neutral warm (3500-4500K), clean warm neutrals palette."
 )
 
-# ---------- 通用负面约束（显式化禁止项）----------
-NEGATIVE_CONSTRAINTS = (
-    "STRICTLY FORBIDDEN (violations will be rejected):\n"
-    "- Do NOT add logos, brand names, watermarks, or text that didn't exist on the original product\n"
-    "- Do NOT change the product's real color, material, structure, proportions, or pattern\n"
-    "- Do NOT add accessories, decorations, or features the product doesn't actually have\n"
-    "- Do NOT apply Instagram/Xiaohongshu-style filters, heavy vignetting, or artistic effects\n"
-    "- Do NOT create plastic, waxy, or over-smoothed surfaces — preserve real material texture\n"
-    "- Do NOT generate dramatic lighting, lens flare, neon glow, or unrealistic shadows\n"
-    "- Do NOT hallucinate size labels, certification marks, or brand tags\n"
-    "- Do NOT make the image look like an AI render — it must look like a real photograph"
-)
-
-# ---------- 自检清单（让模型输出前自检）----------
-SELF_CHECK = (
-    "Before outputting, verify:\n"
-    "✓ Product color matches original exactly\n"
-    "✓ Material texture is real and visible (not smooth/plastic)\n"
-    "✓ No Chinese characters remain anywhere\n"
-    "✓ No watermarks, logos, or platform UI visible\n"
-    "✓ Lighting is soft, natural, warm — no dramatic effects\n"
-    "✓ Image looks like a real studio photograph, not an AI generation"
-)
-
-# ---------- 四套风格 Prompt（Gemini 结构化模板）----------
+# ---------- 四套风格 Prompt（精简版，~150 词/模板）----------
 EDIT_PROMPT_STUDIO_CLEAN = (
     "{role_anchor}\n\n"
     "{visual_dna}\n\n"
-    "## TASK\n"
-    "Edit this product photo into Shopify `studio_clean` hero image.\n\n"
-    "## EDITING STEPS (follow in order)\n"
-    "1. Remove ALL non-product elements: watermarks, brand logos, platform UI, screenshot borders, "
-    "cluttered background, unrelated text, stickers, comments.\n"
-    "2. Replace background with seamless warm white (#F5F5F0) or light gray (#E8E8E5).\n"
-    "3. Center the product, occupying 75-85% of the frame.\n"
-    "4. Apply soft diffused natural light from upper-left at ~45°.\n"
-    "5. Add subtle realistic contact shadow beneath product (not floating).\n"
-    "6. Handle text: {text_localization_rule}\n"
-    "7. Pet handling: {pet_boutique_rule}\n\n"
-    "## STYLE DETAILS\n"
-    "Background rule: {background_rule}\n"
-    "Composition rule: {composition_rule}\n"
-    "Global style: {style_desc}\n\n"
-    "## PRESERVE STRICTLY\n"
-    "Product's real color, material, texture (visible grain/weave), stitching, hardware (zippers/buckles/clips), "
-    "proportions, pattern, and all physical details. The product must be 100% faithful to the original.\n\n"
-    "{output_spec}\n\n"
-    "{negative_constraints}\n\n"
-    "{self_check}"
+    "Edit into Shopify studio product hero image.\n"
+    "Product centered, 75-85% of frame, soft realistic contact shadow beneath.\n"
+    "Remove all watermarks, platform UI, clutter, non-product elements.\n"
+    "Text: {text_localization_rule}\n"
+    "Pet: {pet_boutique_rule}\n"
+    "Background: {background_rule}\n"
+    "Composition: {composition_rule}\n"
+    "Style: {style_desc}\n\n"
+    "{quality_bar}\n"
+    "Aspect ratio: 1:1 square composition."
 )
 
 EDIT_PROMPT_PET_LIFESTYLE = (
     "{role_anchor}\n\n"
     "{visual_dna}\n\n"
-    "## TASK\n"
-    "Edit this photo into Shopify `pet_lifestyle` scene/detail image.\n\n"
-    "## EDITING STEPS (follow in order)\n"
-    "1. Remove ALL non-product/non-scene elements: watermarks, brand logos, platform UI, clutter, "
-    "unrelated text, stickers, Xiaohongshu overlays.\n"
-    "2. Clean and unify the background into: warm white, light wood, light gray, or low-saturation natural tone.\n"
-    "3. Preserve the real usage scene authenticity — this should feel like a genuine lifestyle moment.\n"
-    "4. Apply soft natural daylight, neutral warm color temperature (3500-4500K).\n"
-    "5. Ensure product is clearly visible and identifiable (it's the hero, not the pet).\n"
-    "6. Handle text: {text_localization_rule}\n"
-    "7. Pet handling: {pet_boutique_rule}\n\n"
-    "## STYLE DETAILS\n"
-    "Background rule: {background_rule}\n"
-    "Composition rule: {composition_rule}\n"
-    "Global style: {style_desc}\n\n"
-    "## PRESERVE STRICTLY\n"
-    "Product body, pet appearance (breed/fur/posture), real usage scene authenticity, "
-    "natural lighting feel. Must feel like a real customer photo, not staged or artificial.\n\n"
-    "{output_spec}\n\n"
-    "{negative_constraints}\n\n"
-    "{self_check}"
+    "Edit into Shopify pet lifestyle scene image.\n"
+    "Preserve real usage scene authenticity — genuine lifestyle moment, not staged. "
+    "Warm white, light wood, or low-saturation natural background. "
+    "Product clearly visible as hero; pet shows fit/scale/comfort naturally.\n"
+    "Remove all watermarks, platform UI, clutter, unrelated text.\n"
+    "Text: {text_localization_rule}\n"
+    "Pet: {pet_boutique_rule}\n"
+    "Background: {background_rule}\n"
+    "Composition: {composition_rule}\n"
+    "Style: {style_desc}\n\n"
+    "{quality_bar}\n"
+    "Aspect ratio: 1:1 square composition."
 )
 
 EDIT_PROMPT_DETAIL_EDITORIAL = (
     "{role_anchor}\n\n"
     "{visual_dna}\n\n"
-    "## TASK\n"
-    "Edit this photo into Shopify `detail_editorial` close-up photography.\n\n"
-    "## EDITING STEPS (follow in order)\n"
-    "1. Remove ALL distractions: watermarks, brand logos, stickers, platform UI, unrelated text.\n"
-    "2. Soften and clean background to neutral warm tone (not pure white — warm off-white).\n"
-    "3. Enhance material texture visibility: fabric weave, stitching, hardware detail, grain.\n"
-    "4. Apply soft natural light, neutral warm color temperature.\n"
-    "5. Ensure close-up details are sharp and clear (but NOT over-sharpened).\n"
-    "6. Handle text: {text_localization_rule}\n"
-    "7. Pet handling: {pet_boutique_rule}\n\n"
-    "## STYLE DETAILS\n"
-    "Background rule: {background_rule}\n"
-    "Composition rule: {composition_rule}\n"
-    "Global style: {style_desc}\n\n"
-    "## PRESERVE STRICTLY\n"
-    "Product color accuracy, real material texture (must show grain/weave, not smooth), "
-    "pattern fidelity, construction details (stitching, zippers, seams). "
-    "This is a detail shot — texture accuracy is critical.\n\n"
-    "{output_spec}\n\n"
-    "{negative_constraints}\n\n"
-    "{self_check}"
+    "Edit into Shopify detail editorial close-up photography.\n"
+    "Soften background to neutral warm off-white. "
+    "Enhance material texture visibility: fabric weave, stitching, hardware grain. "
+    "Close-up details sharp but not over-sharpened.\n"
+    "Remove all watermarks, stickers, platform UI, unrelated text.\n"
+    "Text: {text_localization_rule}\n"
+    "Pet: {pet_boutique_rule}\n"
+    "Background: {background_rule}\n"
+    "Composition: {composition_rule}\n"
+    "Style: {style_desc}\n\n"
+    "{quality_bar}\n"
+    "Aspect ratio: 4:5 portrait composition."
 )
 
 EDIT_PROMPT_BANNER_WHITESPACE = (
     "{role_anchor}\n\n"
     "{visual_dna}\n\n"
-    "## TASK\n"
-    "Edit this photo into Shopify `banner_whitespace` homepage image.\n\n"
-    "## EDITING STEPS (follow in order)\n"
-    "1. Remove ALL text, logos, watermarks, platform UI, and promotional elements.\n"
-    "2. Position product on the left or right third of the frame (rule of thirds).\n"
-    "3. Extend background on the opposite side as clean whitespace — "
-    "warm white, light gray, light wood, or low-saturation natural tone only.\n"
-    "4. Apply soft natural light consistent with the product image set.\n"
-    "5. Ensure generous breathing space — this is a homepage hero, not a product listing.\n"
-    "6. Handle text: {text_localization_rule}\n"
-    "7. Pet handling: {pet_boutique_rule}\n\n"
-    "## STYLE DETAILS\n"
-    "Background rule: {background_rule}\n"
-    "Composition rule: {composition_rule}\n"
-    "Global style: {style_desc}\n\n"
-    "## PRESERVE STRICTLY\n"
-    "Product appearance; only extend background and whitespace. "
-    "Do NOT redesign the product or add elements that weren't in the original.\n\n"
-    "{output_spec}\n\n"
-    "{negative_constraints}\n\n"
-    "{self_check}"
+    "Edit into Shopify banner homepage hero image.\n"
+    "Product positioned on left or right third (rule of thirds). "
+    "Opposite side: generous clean whitespace, tone guided by background rule below. "
+    "Generous breathing space, homepage aesthetic not product listing.\n"
+    "Remove ALL text, logos, watermarks, platform UI, promotional elements.\n"
+    "Text: {text_localization_rule}\n"
+    "Pet: {pet_boutique_rule}\n"
+    "Background: {background_rule}\n"
+    "Composition: {composition_rule}\n"
+    "Style: {style_desc}\n\n"
+    "{quality_bar}\n"
+    "Aspect ratio: 16:9 landscape composition."
 )
+
+SIZE_MAP = {
+    "studio_clean": "1:1",
+    "detail_editorial": "4:5",
+    "pet_lifestyle": "1:1",
+    "soft_lifestyle": "1:1",
+    "banner_whitespace": "16:9",
+}
+
+# 尺码表渲染像素尺寸（与 SIZE_MAP 对齐，保证与规格图一致）
+SIZE_PIXEL_MAP = {
+    "studio_clean": (2048, 2048),
+    "detail_editorial": (1600, 2000),
+    "pet_lifestyle": (2048, 2048),
+    "soft_lifestyle": (2048, 2048),
+    "banner_whitespace": (1920, 1080),
+}
 
 STYLE_PROMPT_MAP = {
     "studio_clean": EDIT_PROMPT_STUDIO_CLEAN,
@@ -413,7 +365,7 @@ def _upload_pil_chart(ctx, local_path: str, file_name: str) -> str:
     )
     with open(local_path, "rb") as fd:
         data: bytes = fd.read()
-    key = storage.upload_file(file_content=data, file_name=file_name, content_type="image/jpeg")
+    key = storage.upload_file(file_content=data, file_name=file_name, content_type="image/webp")
     url = storage.generate_presigned_url(key=key, expire_time=30 * 24 * 3600)
     return url
 
@@ -424,14 +376,18 @@ def _edit_size_chart_pil(ctx, item: Dict[str, Any], source_url: str, product_nam
     table_data = _extract_size_chart_data(ctx, source_url)
     table_data.setdefault("subtitle", f"{product_name} Sizing Guide" if product_name else "Sizing Guide")
 
+    # 按 assigned_style 路由渲染尺寸，与规格图目标尺寸对齐
+    assigned_style = str(item.get("assigned_style") or "detail_editorial")
+    chart_w, chart_h = SIZE_PIXEL_MAP.get(assigned_style, (2048, 2048))
+
     safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in product_name)[:20]
     workdir = os.path.join("/tmp", f"pil_chart_{safe_name}")
     os.makedirs(workdir, exist_ok=True)
-    out_path = os.path.join(workdir, f"size_chart_{item.get('index', 0)}.jpg")
+    out_path = os.path.join(workdir, f"size_chart_{item.get('index', 0)}.webp")
 
-    render_size_chart_image(table_data, out_path)
+    render_size_chart_image(table_data, out_path, width=chart_w, height=chart_h)
 
-    upload_name = f"shopify/pil_charts/size_chart_{safe_name}_{item.get('index', 0)}.jpg"
+    upload_name = f"shopify/pil_charts/size_chart_{safe_name}_{item.get('index', 0)}.webp"
     edited_url = _upload_pil_chart(ctx, out_path, upload_name)
     return edited_url, table_data
 
@@ -444,10 +400,9 @@ def _build_edit_prompt(
     item: Dict[str, Any],
 ) -> str:
     """
-    构建 Gemini 风格结构化修图 Prompt。
-    通过 Role → Visual DNA → Task → Steps → Output Spec → Constraints → Negative → Checklist
-    的固定结构约束 Doubao 生成，确保多图风格统一、降低 AI 塑料感。
-    当存在 fidelity_retry_prompt 时追加保真反馈，指导模型针对性修正。
+    构建精简版修图 Prompt。
+    结构：Role → Visual DNA → Task(含视觉描述) → Quality Bar → Aspect Ratio。
+    当存在文字清理或重度清理需求时追加对应指令。
     """
     style_desc = _build_style_desc(style_profile)
     prompt_tmpl = STYLE_PROMPT_MAP.get(assigned_style, EDIT_PROMPT_DETAIL_EDITORIAL)
@@ -460,28 +415,8 @@ def _build_edit_prompt(
         composition_rule=item.get("composition_rule", ""),
         text_localization_rule=item.get("text_language_rule", TEXT_LOCALIZATION_RULE),
         pet_boutique_rule=item.get("pet_display_rule", PET_BOUTIQUE_RULE),
-        output_spec=OUTPUT_SPEC,
-        negative_constraints=NEGATIVE_CONSTRAINTS,
-        self_check=SELF_CHECK,
+        quality_bar=QUALITY_BAR,
     )
-
-    # ---- 保真质检反馈注入（返工时使用）----
-    fidelity_retry = str(item.get("fidelity_retry_prompt", "") or "").strip()
-    fidelity_issues = item.get("fidelity_issues", [])
-    if fidelity_retry or (fidelity_issues and isinstance(fidelity_issues, list) and len(fidelity_issues) > 0):
-        prompt += "\n\n## FIDELITY CORRECTION (previous edit failed quality check)\n"
-        prompt += "The previous edit was rejected for these specific issues:\n"
-        if fidelity_issues and isinstance(fidelity_issues, list):
-            for issue in fidelity_issues:
-                prompt += f"  - {issue}\n"
-        if fidelity_retry:
-            prompt += f"\nRequired correction: {fidelity_retry}\n"
-        prompt += (
-            "\nCRITICAL: This is a RETRY. Be MORE conservative with the product body. "
-            "Focus on fixing the above issues WITHOUT altering the product's real color, "
-            "material, texture, or structure. If the issue is text-related, be extra "
-            "careful with spelling and translation accuracy."
-        )
 
     # 文字清理增强（当检测到需要处理文字时追加明确指令）
     if (
@@ -519,7 +454,7 @@ def edit_one_image(state: EditOneInput, config: RunnableConfig, runtime: Runtime
     title: 单图AI修图
     desc: 路由式修图——尺码表/结构化数据图走 PIL 程序化渲染（文字 100% 正确），
           其他图片走 Gemini 风格 Prompt + i2i。失败时回退原图。
-    integrations: 图像生成/大语言模型
+    integrations: 图像生成
     """
     ctx = runtime.context
     idx = state.index
@@ -563,8 +498,9 @@ def edit_one_image(state: EditOneInput, config: RunnableConfig, runtime: Runtime
         client = ImageGenerationClient(ctx=ctx)
         prompt = _build_edit_prompt(assigned_style, state.product_name, state.style_profile, item)
 
+        target_size = SIZE_MAP.get(assigned_style, "1:1")
         resp = call_with_retry(
-            lambda: client.generate(prompt=prompt, image=source_url, size="2K"),
+            lambda: client.generate(prompt=prompt, image=source_url, size=target_size),
             retries=2,
             delay=3.0,
         )

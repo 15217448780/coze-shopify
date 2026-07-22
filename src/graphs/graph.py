@@ -1,9 +1,11 @@
 """
-主图编排：小红书 → Shopify 商品图片处理工作流（保真修图 + 风格统一 + 规格输出）
+主图编排：小红书 → Shopify 商品图片处理工作流（分支修图 + 规格输出）
 
 DAG 结构：
-extract_images → merge_images ─┬─(有候选)→ analysis_loop → material_reuse_classify → select_images ─┬─(有合格)→ style_assignment → theme_style_profile → edit_loop → product_fidelity_review ─┬─(保真通过)→ generate_specs → finalize_upload → style_consistency_review → quality_review → feishu_backfill → END
-                               └─(无候选)────────────────────────────────────────────────────────────┴─(无合格)──────────────────────────────────────────────────────────────────────────────┴─(保真失败)→ finalize_upload
+extract_images → merge_images ─┬─(有候选)→ analysis_loop → material_reuse_classify → select_images ─┬─(有合格)→ style_assignment → theme_style_profile
+                               └─(无候选)→ finalize_upload                                           └─(无合格)→ finalize_upload
+→ edit_main_loop → edit_detail_loop → edit_lifestyle_loop → edit_banner_loop → merge_edit_results
+→ generate_specs → finalize_upload → feishu_backfill → END
 """
 from langgraph.graph import StateGraph, END
 from graphs.state import (
@@ -12,7 +14,6 @@ from graphs.state import (
     GraphOutput,
     HasImagesInput,
     KeptCheckInput,
-    FidelityCheckInput,
 )
 from graphs.nodes.extract_images_node import extract_images_node
 from graphs.nodes.merge_images_node import merge_images_node
@@ -21,12 +22,15 @@ from graphs.nodes.material_reuse_classify_node import material_reuse_classify_no
 from graphs.nodes.select_images_node import select_images_node
 from graphs.nodes.style_assignment_node import style_assignment_node
 from graphs.nodes.theme_style_profile_node import theme_style_profile_node
-from graphs.nodes.edit_loop_node import edit_loop_node
-from graphs.nodes.product_fidelity_review_node import product_fidelity_review_node
+from graphs.nodes.edit_branch_nodes import (
+    edit_main_loop_node,
+    edit_detail_loop_node,
+    edit_lifestyle_loop_node,
+    edit_banner_loop_node,
+    merge_edit_results_node,
+)
 from graphs.nodes.generate_specs_node import generate_specs_node
-from graphs.nodes.style_consistency_review_node import style_consistency_review_node
 from graphs.nodes.finalize_upload_node import finalize_upload_node
-from graphs.nodes.quality_review_node import quality_review_node
 from graphs.nodes.feishu_backfill_node import feishu_backfill_node
 
 
@@ -50,16 +54,6 @@ def has_kept_images(state: KeptCheckInput) -> str:
     return "无合格图片"
 
 
-def fidelity_check(state: FidelityCheckInput) -> str:
-    """
-    title: 主体保真质检结果判断
-    desc: 渐进式判断——≥65 放行（含降级标记），<65 才阻断。降级图片在后续 quality_review 终审中标记人工复审。
-    """
-    if state.fidelity_score >= 65:
-        return "保真通过"
-    return "保真失败"
-
-
 builder = StateGraph(GlobalState, input_schema=GraphInput, output_schema=GraphOutput)
 
 # 注册节点
@@ -74,24 +68,14 @@ builder.add_node("material_reuse_classify", material_reuse_classify_node)
 builder.add_node("select_images", select_images_node)
 builder.add_node("style_assignment", style_assignment_node)
 builder.add_node("theme_style_profile", theme_style_profile_node)
-builder.add_node("edit_loop", edit_loop_node, metadata={"type": "looparray"})
-builder.add_node(
-    "product_fidelity_review",
-    product_fidelity_review_node,
-    metadata={"type": "agent", "llm_cfg": "config/fidelity_review_llm_cfg.json"},
-)
+# 4 个修图分支节点（图像生成类型，使用 doubao-seedream）
+builder.add_node("edit_main_loop", edit_main_loop_node)
+builder.add_node("edit_detail_loop", edit_detail_loop_node)
+builder.add_node("edit_lifestyle_loop", edit_lifestyle_loop_node)
+builder.add_node("edit_banner_loop", edit_banner_loop_node)
+builder.add_node("merge_edit_results", merge_edit_results_node)
 builder.add_node("generate_specs", generate_specs_node)
-builder.add_node(
-    "style_consistency_review",
-    style_consistency_review_node,
-    metadata={"type": "agent", "llm_cfg": "config/style_consistency_review_llm_cfg.json"},
-)
 builder.add_node("finalize_upload", finalize_upload_node)
-builder.add_node(
-    "quality_review",
-    quality_review_node,
-    metadata={"type": "agent", "llm_cfg": "config/quality_review_llm_cfg.json"},
-)
 builder.add_node("feishu_backfill", feishu_backfill_node)
 
 # 编排边
@@ -110,17 +94,16 @@ builder.add_conditional_edges(
     path_map={"有合格图片": "style_assignment", "无合格图片": "finalize_upload"},
 )
 builder.add_edge("style_assignment", "theme_style_profile")
-builder.add_edge("theme_style_profile", "edit_loop")
-builder.add_edge("edit_loop", "product_fidelity_review")
-builder.add_conditional_edges(
-    source="product_fidelity_review",
-    path=fidelity_check,
-    path_map={"保真通过": "generate_specs", "保真失败": "finalize_upload"},
-)
+# 修图分支：串行执行 4 个独立图像生成节点 → 合并结果
+builder.add_edge("theme_style_profile", "edit_main_loop")
+builder.add_edge("edit_main_loop", "edit_detail_loop")
+builder.add_edge("edit_detail_loop", "edit_lifestyle_loop")
+builder.add_edge("edit_lifestyle_loop", "edit_banner_loop")
+builder.add_edge("edit_banner_loop", "merge_edit_results")
+builder.add_edge("merge_edit_results", "generate_specs")
+# 直达飞书，无质检
 builder.add_edge("generate_specs", "finalize_upload")
-builder.add_edge("finalize_upload", "style_consistency_review")
-builder.add_edge("style_consistency_review", "quality_review")
-builder.add_edge("quality_review", "feishu_backfill")
+builder.add_edge("finalize_upload", "feishu_backfill")
 builder.add_edge("feishu_backfill", END)
 
 main_graph = builder.compile()

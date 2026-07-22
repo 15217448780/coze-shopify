@@ -13,6 +13,22 @@ logger = logging.getLogger(__name__)
 
 BASE_NAME = "Shopify商品素材管理"
 
+# 各规格图 alt text 模板（Shopify SEO 友好，简洁描述性）
+_ALT_TEMPLATES = {
+    "main": "{product} - front view on clean white background",
+    "detail": "{product} - close-up detail showing material and craft",
+    "gallery": "{product} - product gallery view",
+    "collection": "{product} - collection cover image",
+    "home": "{product} - homepage hero banner",
+    "mobile": "{product} - mobile display view",
+}
+
+
+def _generate_alt_texts(product_name: str) -> Dict[str, str]:
+    """为各规格图生成 Shopify SEO 友好的 alt text"""
+    name = product_name.strip() if product_name else "Product"
+    return {spec: tmpl.format(product=name) for spec, tmpl in _ALT_TEMPLATES.items()}
+
 
 def _build_table_url(app_token: str, table_id: str) -> str:
     return f"https://feishu.cn/base/{app_token}?table={table_id}"
@@ -21,31 +37,21 @@ def _build_table_url(app_token: str, table_id: str) -> str:
 def feishu_backfill_node(state: FeishuBackfillInput, config: RunnableConfig, runtime: Runtime[Context]) -> FeishuBackfillOutput:
     """
     title: 飞书结果回填
-    desc: 将 SKU、图片数量统计、各规格图链接、质量评分、保真评分、风格评分、返工记录等结构化结果写入飞书多维表格；未提供表时自动创建"Shopify商品素材管理"多维表格及标准字段；回填失败不中断流程，错误信息写入回填状态。
+    desc: 将 SKU、图片数量统计、各规格图链接等结构化结果写入飞书多维表格；未提供表时自动创建"Shopify商品素材管理"多维表格及标准字段；回填失败不中断流程，错误信息写入回填状态。人工在飞书端筛选图片质量。
     integrations: 飞书多维表格
     """
     # 最终素材状态
-    if not state.main_image_url:
-        final_status = "处理失败"
-    elif state.needs_review:
-        final_status = "待人工复审"
-    else:
-        final_status = "可直接上架"
+    final_status = "处理完成" if state.main_image_url else "处理失败"
 
     # 人工复审优先级
-    if final_status == "处理失败":
-        review_priority = "高"
-    elif state.needs_review:
-        review_priority = "中"
-    else:
-        review_priority = "低"
+    review_priority = "高" if final_status == "处理失败" else "低"
 
-    # 版权/侵权风险判断
+    # 版权/侵权风险判断（基于 process_warnings）
     infringement_risk = "无"
     risk_keywords = ["侵权", "logo", "品牌", "水印"]
-    for reason in state.review_reasons:
+    for warning in state.process_warnings:
         for kw in risk_keywords:
-            if kw in str(reason):
+            if kw in str(warning):
                 infringement_risk = "有风险"
                 break
 
@@ -57,10 +63,9 @@ def feishu_backfill_node(state: FeishuBackfillInput, config: RunnableConfig, run
         style_name = str(state.style_profile.get("style_name", "") or "")
     output_count = len(state.all_output_urls)
     output_rate = round(output_count / state.raw_image_count, 3) if state.raw_image_count else 0.0
-    low_score_reasons = "；".join(
-        reason for reason in state.review_reasons
-        if any(key in str(reason) for key in ("<80", "低", "废弃", "保真", "风格"))
-    )
+
+    # 生成各规格图 SEO alt text
+    alt_texts = _generate_alt_texts(state.product_name)
 
     result_record: Dict[str, Any] = {
         "sku": state.sku,
@@ -76,16 +81,8 @@ def feishu_backfill_node(state: FeishuBackfillInput, config: RunnableConfig, run
         "collection_image_url": state.collection_image_url,
         "home_image_url": state.home_image_url,
         "mobile_image_url": state.mobile_image_url,
-        "quality_score": state.quality_score,
-        "fidelity_score": state.fidelity_score,
-        "style_score": state.style_score,
-        "needs_review": state.needs_review,
-        "review_reasons": state.review_reasons,
         "process_status": final_status,
         "style_profile": style_name,
-        "has_retried": state.has_retried,
-        "retry_count": state.retry_count,
-        "retry_reasons": state.retry_reasons,
         "spec_gen_method": state.spec_gen_method,
         "main_source": state.main_source,
         "banner_source": state.banner_source,
@@ -96,7 +93,8 @@ def feishu_backfill_node(state: FeishuBackfillInput, config: RunnableConfig, run
         "reference_image_count": state.reference_image_count,
         "output_rate": output_rate,
         "output_style_summary": state.output_style_summary,
-        "file_naming_rule": "{SKU}-main-01.jpg / {SKU}-gallery-XX.jpg / {SKU}-detail-XX.jpg / {SKU}-collection-01.jpg / {SKU}-home-01.jpg / {SKU}-mobile-01.jpg",
+        "alt_texts": alt_texts,
+        "file_naming_rule": "{SKU}-main-01.webp / {SKU}-gallery-XX.webp / {SKU}-detail-XX.webp / {SKU}-collection-01.webp / {SKU}-home-01.webp / {SKU}-mobile-01.webp",
     }
 
     record_id = ""
@@ -161,11 +159,11 @@ def feishu_backfill_node(state: FeishuBackfillInput, config: RunnableConfig, run
             "集合页图链接": state.collection_image_url,
             "首页图链接": state.home_image_url,
             "移动端图链接": state.mobile_image_url,
-            "图片质量评分": state.quality_score,
-            "主体保真评分": state.fidelity_score,
-            "风格一致性评分": state.style_score,
-            "是否建议人工复审": "是" if state.needs_review else "否",
-            "复审原因": "；".join(state.review_reasons),
+            "图片质量评分": 0,
+            "主体保真评分": 0,
+            "风格一致性评分": 0,
+            "是否建议人工复审": "是",
+            "复审原因": "人工在飞书端筛选",
             "处理结果链接": "\n".join(state.all_output_urls),
             "处理时间": int(time.time() * 1000),
             "风格模板": style_name,
@@ -175,16 +173,23 @@ def feishu_backfill_node(state: FeishuBackfillInput, config: RunnableConfig, run
             "风格分配摘要": state.output_style_summary,
             "素材分层": state.selection_notes,
             "最终分配风格": state.output_style_summary,
-            "低分图片原因": low_score_reasons,
-            "是否返工过": "是" if state.has_retried else "否",
-            "返工次数": state.retry_count,
-            "返工原因": "；".join(state.retry_reasons),
+            "低分图片原因": "",
+            "是否返工过": "否",
+            "返工次数": 0,
+            "返工原因": "",
             "修图模型": "doubao-seedream-5-0-260128",
             "规格图生成方式": state.spec_gen_method,
+            "主图 alt text": alt_texts.get("main", ""),
+            "详情图 alt text": alt_texts.get("detail", ""),
+            "画廊图 alt text": alt_texts.get("gallery", ""),
+            "集合页图 alt text": alt_texts.get("collection", ""),
+            "首页图 alt text": alt_texts.get("home", ""),
+            "移动端 alt text": alt_texts.get("mobile", ""),
+            "图片输出格式": "WebP",
             "主图来源": state.main_source,
             "Banner来源": state.banner_source,
             "人工复审优先级": review_priority,
-            "人工复审结论": "待复审" if state.needs_review else "免复审",
+            "人工复审结论": "待复审",
             "Shopify上传状态": "未上架",
             "版权/侵权风险": infringement_risk,
             "备注": "；".join(state.process_warnings) if state.process_warnings else "",

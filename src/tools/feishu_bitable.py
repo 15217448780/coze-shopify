@@ -65,11 +65,19 @@ MATERIAL_TABLE_FIELDS: List[Dict[str, Any]] = [
     {"field_name": "规格图生成方式", "type": 1},
     {"field_name": "主图来源", "type": 1},
     {"field_name": "Banner来源", "type": 1},
+    # 新增：SEO alt text
+    {"field_name": "主图 alt text", "type": 1},
+    {"field_name": "详情图 alt text", "type": 1},
+    {"field_name": "画廊图 alt text", "type": 1},
+    {"field_name": "集合页图 alt text", "type": 1},
+    {"field_name": "首页图 alt text", "type": 1},
+    {"field_name": "移动端 alt text", "type": 1},
+    {"field_name": "图片输出格式", "type": 1},
     # 新增：人工复审与上架
     {"field_name": "人工复审优先级", "type": 1},
     {"field_name": "人工复审结论", "type": 1},
     {"field_name": "Shopify上传状态", "type": 1},
-    {"field_name": "版权侵权风险", "type": 1},
+    {"field_name": "版权/侵权风险", "type": 1},
     {"field_name": "备注", "type": 1},
 ]
 

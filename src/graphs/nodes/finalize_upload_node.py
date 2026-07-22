@@ -24,7 +24,7 @@ def _safe_sku(sku: str) -> str:
 def finalize_upload_node(state: FinalizeUploadInput, config: RunnableConfig, runtime: Runtime[Context]) -> FinalizeUploadOutput:
     """
     title: 命名上传与结果整理
-    desc: 将本地规格图按 {SKU}-用途-编号.jpg 规则命名并上传对象存储，生成带有效期的访问链接；无合格素材时走失败兜底，状态标记为处理失败。
+    desc: 将本地规格图按 {SKU}-用途-编号.webp 规则命名并上传对象存储，生成带有效期的访问链接；自动检测 WebP/JPEG content_type；无合格素材时走失败兗底，状态标记为处理失败。
     integrations: 对象存储
     """
     safe = _safe_sku(state.sku)
@@ -68,9 +68,11 @@ def finalize_upload_node(state: FinalizeUploadInput, config: RunnableConfig, run
         try:
             with open(path, "rb") as fd:
                 data: bytes = fd.read()
+            # 根据文件扩展名自动检测 content_type
+            ct = "image/webp" if name.lower().endswith(".webp") else "image/jpeg"
             object_name = f"shopify/{safe}/{name}"
             key = call_with_retry(
-                lambda d=data, n=object_name: storage.upload_file(file_content=d, file_name=n, content_type="image/jpeg"),
+                lambda d=data, n=object_name, c=ct: storage.upload_file(file_content=d, file_name=n, content_type=c),
                 retries=2,
                 delay=1.5,
             )

@@ -54,15 +54,57 @@ def _choose_role(item: Dict[str, Any]) -> str:
     return "reference_only" if "reference_only" in roles else "detail"
 
 
-def _background_rule(style: str) -> str:
+# 品类关键词 → 背景色调适配（买手店多品牌多品类，按品类微调背景避免千篇一律）
+_CATEGORY_BG = {
+    # 深色/暗色产品：浅灰底比暖白更衬托
+    "dark": ("dark", "black", "navy", "charcoal"),
+    # 户外/出行用品：浅木色/自然调更贴合使用场景
+    "outdoor": ("carrier", "carrier bag", "stroller", "travel", "outdoor", "car seat"),
+    # 食品/零食/保健品：暖米色/奶油调
+    "food": ("food", "treat", "snack", "supplement", "chew"),
+    # 玩具/娱乐：可稍活泼，浅灰或淡色
+    "toy": ("toy", "ball", "rope", "puzzle"),
+}
+
+
+def _category_bg_tone(category: str) -> str:
+    """根据商品品类返回适合的背景色调关键词，保持买手店视觉多样性"""
+    cat_lower = category.lower()
+    for tone, keywords in _CATEGORY_BG.items():
+        if any(kw in cat_lower for kw in keywords):
+            return tone
+    return "default"
+
+
+def _background_rule(style: str, category: str = "") -> str:
+    bg_tone = _category_bg_tone(category)
+
     if style == "studio_clean":
-        return "warm white or light gray seamless background"
+        if bg_tone == "dark":
+            return "light gray (#E8E8E5) seamless background to contrast dark product"
+        if bg_tone == "outdoor":
+            return "warm white with subtle light wood tone seamless background"
+        if bg_tone == "food":
+            return "warm cream (#F5F0E8) seamless background, appetizing tone"
+        return "warm white (#F5F5F0) seamless background"
+
     if style == "pet_lifestyle":
+        if bg_tone == "outdoor":
+            return "natural outdoor scene, light wood or garden/park setting"
+        if bg_tone == "dark":
+            return "warm gray or muted natural background to complement dark product"
         return "warm white, light wood, light gray, or low-saturation natural background"
+
     if style == "detail_editorial":
         return "soft clean background that keeps material texture visible"
+
     if style == "banner_whitespace":
-        return "clean extended warm white, light gray, light wood, or low-saturation natural background"
+        if bg_tone == "outdoor":
+            return "clean extended light wood or natural low-saturation background"
+        if bg_tone == "dark":
+            return "clean extended light gray or cool neutral background"
+        return "clean extended warm white, light gray, or low-saturation natural background"
+
     return "use only as reference"
 
 
@@ -87,7 +129,8 @@ def style_assignment_node(
     title: 固定风格分配
     desc: 按素材角色分配 studio_clean / pet_lifestyle / detail_editorial / banner_whitespace 四套固定风格。
     """
-    _ = config, runtime, state.product_name, state.category
+    _ = config, runtime
+    category = state.category or ""
     assigned: List[Dict[str, Any]] = []
     counts: Counter = Counter()
 
@@ -125,7 +168,7 @@ def style_assignment_node(
             item_copy["pet_display_rule"] = "Preserve the real pet and its natural posture when it demonstrates fit, scale or comfort."
         else:
             item_copy["pet_display_rule"] = "Do not invent a pet; use product-only or detail composition unless a pet is already present."
-        item_copy["background_rule"] = _background_rule(style)
+        item_copy["background_rule"] = _background_rule(style, category)
         item_copy["composition_rule"] = _composition_rule(style)
         assigned.append(item_copy)
         counts[style] += 1

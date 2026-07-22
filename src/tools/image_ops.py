@@ -1,4 +1,4 @@
-"""图像处理工具：下载、居中裁切（cover）、缩放、JPEG 输出、尺码表程序化渲染"""
+"""图像处理工具：下载、居中裁切（cover）、缩放、WebP/JPEG 输出、尺码表程序化渲染"""
 import io
 import os
 import time
@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 
 
 def download_image_bytes(url: str, timeout: int = 45, max_retries: int = 3) -> bytes:
-    """下载图片字节内容，失败自动重试，最终失败抛异常"""
+    """下载图片字节内容，失败指数退避重试，最终失败抛异常"""
     if not isinstance(url, str) or not url:
         raise ValueError("无效的图片 URL")
     last_exc: Exception = Exception("未知下载错误")
@@ -27,16 +27,20 @@ def download_image_bytes(url: str, timeout: int = 45, max_retries: int = 3) -> b
         except Exception as e:
             last_exc = e
             if attempt < max_retries - 1:
-                wait = 2.0 * (attempt + 1)
-                logger.warning(f"[image_ops] 下载失败(第{attempt+1}次)，{wait}s后重试: {url[:100]} - {e}")
+                wait = 2.0 * (2.0 ** attempt)  # 指数退避：2s, 4s, 8s
+                logger.warning(f"[image_ops] 下载失败(第{attempt+1}次)，{wait:.0f}s后重试: {url[:100]} - {e}")
                 time.sleep(wait)
     raise last_exc
 
 
-def cover_resize_bytes(data: bytes, target_w: int, target_h: int, out_path: str) -> str:
+def cover_resize_bytes(
+    data: bytes, target_w: int, target_h: int, out_path: str,
+    fmt: str = "WEBP", quality: int = 85,
+) -> str:
     """
-    将图片字节按 cover 模式（居中裁切填满）处理为目标尺寸并保存为 JPEG。
-    商品主体通常位于画面中心，居中裁切可最大程度保留主体。
+    将图片字节按 cover 模式（居中裁切填满）处理为目标尺寸并保存。
+    fmt: 输出格式，'WEBP'（默认，Shopify 推荐）或 'JPEG'。
+    quality: 压缩质量，主图建议 92，详情/画廊建议 85，移动端建议 80。
     """
     img = Image.open(io.BytesIO(data)).convert("RGB")
     src_w, src_h = img.size
@@ -61,21 +65,27 @@ def cover_resize_bytes(data: bytes, target_w: int, target_h: int, out_path: str)
     out_dir = os.path.dirname(out_path)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
-    img.save(out_path, format="JPEG", quality=92)
+    img.save(out_path, format=fmt, quality=quality)
     return out_path
 
 
-def cover_resize_url(url: str, target_w: int, target_h: int, out_path: str) -> str:
+def cover_resize_url(
+    url: str, target_w: int, target_h: int, out_path: str,
+    fmt: str = "WEBP", quality: int = 85,
+) -> str:
     """下载 URL 图片并做 cover 裁切缩放到目标尺寸"""
     data = download_image_bytes(url)
-    return cover_resize_bytes(data, target_w, target_h, out_path)
+    return cover_resize_bytes(data, target_w, target_h, out_path, fmt=fmt, quality=quality)
 
 
-def cover_resize_file(src_path: str, target_w: int, target_h: int, out_path: str) -> str:
+def cover_resize_file(
+    src_path: str, target_w: int, target_h: int, out_path: str,
+    fmt: str = "WEBP", quality: int = 85,
+) -> str:
     """读取本地图片文件并做 cover 裁切缩放到目标尺寸"""
     with open(src_path, "rb") as fd:
         data: bytes = fd.read()
-    return cover_resize_bytes(data, target_w, target_h, out_path)
+    return cover_resize_bytes(data, target_w, target_h, out_path, fmt=fmt, quality=quality)
 
 
 # ============================================================
@@ -111,6 +121,8 @@ def render_size_chart_image(
     out_path: str,
     width: int = 2048,
     height: int = 2048,
+    fmt: str = "WEBP",
+    quality: int = 85,
 ) -> str:
     """
     用 PIL 程序化渲染干净的英文尺码表图片。
@@ -158,7 +170,7 @@ def render_size_chart_image(
     rows = table_data.get("rows", [])
     if not columns or not rows:
         draw.text((margin_x, y), "No size data available", fill=_TEXT_COLOR, font=cell_font)
-        _save_chart(img, out_path)
+        _save_chart(img, out_path, fmt=fmt, quality=quality)
         return out_path
 
     num_cols = len(columns)
@@ -200,12 +212,12 @@ def render_size_chart_image(
         draw.text((margin_x, y), str(note), fill=_HEADER_TEXT_COLOR, font=note_font)
         y += int(height * 0.03)
 
-    _save_chart(img, out_path)
+    _save_chart(img, out_path, fmt=fmt, quality=quality)
     return out_path
 
 
-def _save_chart(img: Image.Image, out_path: str) -> None:
+def _save_chart(img: Image.Image, out_path: str, fmt: str = "WEBP", quality: int = 85) -> None:
     out_dir = os.path.dirname(out_path)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
-    img.save(out_path, format="JPEG", quality=95)
+    img.save(out_path, format=fmt, quality=quality)
